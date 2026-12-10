@@ -72,10 +72,16 @@ What was tested on a real account on 2026-12-10 (AWS CLI 2.43.6), and what was n
   region = us-east-1
   ```
 
-- **Not tested yet: do these credentials count as MFA when assuming a role?** The two lab roles require MFA by default (`require_mfa = true`). After step 8, `aws sts get-caller-identity --profile cloudlab-scanner` tells you. If it prints `AccessDenied`:
+- **They count as MFA for the lab roles when your sign-in used MFA.** With `require_mfa = true` (the default), both roles accepted an `aws login` session signed in with a passkey, and refused one signed in with only a password. Before `aws login`, sign out of any AWS console session that started before you added your MFA device, so the new sign-in is made with MFA (the test did this; whether `aws login` would reuse the older session was not tested). If a role refuses you (`AccessDenied`):
   1. Wait half a minute and retry. An IAM change takes a few seconds to apply, and right after `make bootstrap` that alone can refuse you.
   2. Ask IAM why. The error message ends with an authorization ID; `aws iam-toolbox get-request-authorization-details --authorization-id <id> --profile cloudlab-admin` (in AWS CLI 2.43.6) shows the request context, and `"aws:MultiFactorAuthPresent": "false"` means the session carried no MFA.
-  3. If `lab-admin` has no MFA device (see the check at the end of this step), that is the cause: add one, run `aws login` again, and retry. If it has one and the flag is still `false`, `aws login` does not pass MFA on. Then use option 2, or set `require_mfa = false` in `terraform/bootstrap/terraform.tfvars` and re-apply (weaker: anyone holding your admin credentials can assume the roles without a second factor).
+  3. If it is `false`, check that `lab-admin` has an MFA device (the check at the end of this step), sign out of the console, and run `aws login` again. If you cannot sign in with MFA, use option 2, or set `require_mfa = false` in `terraform/bootstrap/terraform.tfvars` and re-apply (weaker: anyone holding your admin credentials can assume the roles without a second factor).
+
+  After you change a role's trust policy, test it with a fresh session. The CLI keeps role credentials for up to an hour in `~/.aws/cli/cache`, so `--profile cloudlab-scanner` can keep succeeding on credentials issued before the change:
+
+  ```bash
+  aws sts assume-role --profile cloudlab-admin --role-arn arn:aws:iam::<account-id>:role/cloudlab-scanner --role-session-name check --query AssumedRoleUser.Arn
+  ```
 
 **Option 2: an access key for `lab-admin`, MFA when assuming roles.** IAM → `lab-admin` → **Security credentials** → **Create access key** (use case: CLI), then:
 
