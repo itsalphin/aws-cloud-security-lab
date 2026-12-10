@@ -53,7 +53,7 @@ Results on the real account (2026-12-10, first session):
   - Its check for objects made public through their ACL is off by default.
   - It has no check for a role that trusts any AWS principal.
 
-  Three of those five misses depend on how I ran Prowler, not on what it can do. Prowler also flagged one of my negative controls as a privilege escalation. That policy's `iam:PassRole` only works for EC2, so it cannot hand a role to Lambda.
+  Three of those five misses depend on how I ran Prowler, not on what it can do. Re-running it with those three settings found all three. Prowler also flagged one of my negative controls as a privilege escalation. That policy's `iam:PassRole` only works for EC2, so it cannot hand a role to Lambda.
 
 ## Fix it automatically: CloudTrail → EventBridge → Lambda
 
@@ -86,8 +86,11 @@ test checks that every event name in the rule has a route.
 And "fixed" turned out not to mean "private". The remediator removed the public statement and
 turned Block Public Access back on about 9 seconds after the change. But in the five final runs,
 my test script's anonymous client was still allowed to read the dummy file for about three
-minutes. In one separate test by hand, a fresh request was refused at 9.5 seconds. I have not
-found out why the two differ. So time to remediate tells you how fast the fix lands, not how
+minutes. In one separate test by hand, a fresh request was refused at 9.5 seconds. A second
+session found the difference by changing one thing at a time, with seven readers running at
+once: it is the connection. A reader whose connection was open before the fix kept reading
+until that connection's 100th request, while new connections were refused within seconds. Why
+S3 behaves like that, I still don't know. So time to remediate tells you how fast the fix lands, not how
 long the data stays exposed.
 
 ## Stop it before deploy: Checkov in CI

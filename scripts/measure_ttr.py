@@ -28,6 +28,7 @@ EVENT_FOR_SCENARIO = {
     "sg-world": "AuthorizeSecurityGroupIngress",
     "iam-key": "CreateAccessKey",
     "iam-admin": "AttachUserPolicy",
+    "iam-inline": "PutUserPolicy",
     "imds": "ModifyInstanceMetadataOptions",
 }
 

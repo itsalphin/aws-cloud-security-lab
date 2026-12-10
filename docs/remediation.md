@@ -41,6 +41,7 @@ the event names from real CloudTrail records; the rest of each sample is still w
 4. **No loops.** Events caused by the remediator's own role are skipped, and every fix reads the current state first and returns `no-op` if it is already safe.
 5. **Failed calls are ignored.** The pattern requires `errorCode` to be absent, and the code checks again.
 6. **Account-wide settings are never touched.** CloudTrail records the account-level Block Public Access setting as `PutAccountPublicAccessBlock`. The rule does not match it: out of scope.
+7. **Only this function can use the role.** The role's trust policy lets Lambda assume it only for this account's `cloudlab-remediator` function (`aws:SourceAccount` and `aws:SourceArn` conditions): Lambda will assume it on behalf of that function and no other, which guards against the cross-service confused-deputy problem. Lambda's guide allows these keys in a role trust policy but gives no example; the second session checked on AWS that the function still runs and fixes with them (results §8.4).
 
 To pause remediation on a resource for a few days, tag it:
 
@@ -126,7 +127,7 @@ cannot invoke the function at all.
 
 ## Testing it
 
-- `tests/test_remediator.py`: routing, policy, exceptions, outcomes and alerts with moto, driven by CloudTrail-shaped events in `tests/fixtures/events/`. These fixtures were written by hand from the documented CloudTrail record format. The first real session showed that the two Block Public Access fixtures had the wrong event name, so those now use the names from real records (results §7). The live runs also delivered `PutBucketPolicy`, `AuthorizeSecurityGroupIngress`, `CreateAccessKey`, `AttachUserPolicy` and `ModifyInstanceMetadataOptions` events under the names the rule lists. `PutUserPolicy` has not been seen live yet. The rest of each fixture (times, addresses, user agent) is still made up. To make one fully real, copy a record from CloudTrail → Event history into the `detail` of the fixture.
+- `tests/test_remediator.py`: routing, policy, exceptions, outcomes and alerts with moto, driven by CloudTrail-shaped events in `tests/fixtures/events/`. These fixtures were written by hand from the documented CloudTrail record format. The first real session showed that the two Block Public Access fixtures had the wrong event name, so those now use the names from real records (results §7). The live runs also delivered `PutBucketPolicy`, `AuthorizeSecurityGroupIngress`, `CreateAccessKey`, `AttachUserPolicy` and `ModifyInstanceMetadataOptions` events under the names the rule lists, and the second session delivered `PutUserPolicy` (results §8.2). So all eight names in the rule have now been seen live. The rest of each fixture (times, addresses, user agent) is still made up. To make one fully real, copy a record from CloudTrail → Event history into the `detail` of the fixture.
 - `tests/fixtures/events/pattern-cases.json` says which fixtures the EventBridge pattern must match. The unit tests check that with moto's matcher; `scripts/test_event_patterns.py --profile cloudlab-admin` asks the real EventBridge `TestEventPattern` API (read-only). It shows that the rule matches the fixtures; it cannot show that CloudTrail uses those names. Only a live run can.
 - `tests/test_lambda_package.py` builds the same zip Terraform builds and imports the handler from it in an isolated interpreter, so a missing module fails in CI rather than in AWS.
 
@@ -136,5 +137,4 @@ cannot invoke the function at all.
 - us-east-1 only (IAM events reach EventBridge only there; the lab is single-region).
 - Detection depends on CloudTrail → EventBridge delivery. `make ttr` measures it rather than assuming it.
 - The remediator reverts the change; it does not stop the actor. Deactivating a key does not revoke sessions already obtained with it.
-- For S3, the fix is not the end of exposure. On 2026-12-10, the remediator fixed the policy and Block Public Access about 9 s after the change, but the attack script's anonymous client was still allowed to read the object for about 190 s ([results](results.md) §7).
-- `iam-admin-inline` (`PutUserPolicy`) is the one route not yet triggered on AWS: the attack script has no scenario for it, so it is tested only locally.
+- For S3, the fix is not the end of exposure. On 2026-12-10, the remediator fixed the policy and Block Public Access about 9 s after the change, but the attack script's anonymous client was still allowed to read the object for about 190 s. A second session found that it is the connection: an anonymous reader that had a connection open before the fix kept being allowed until that connection's 100th request, while new connections were refused within seconds. Why S3 does this is not known ([results](results.md) §8.3).

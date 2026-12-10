@@ -122,7 +122,7 @@ enforce: guard-account ## switch the remediator from dry-run to enforce
 dry-run: guard-account ## switch the remediator back to dry-run
 	AWS_PROFILE=$(ADMIN_PROFILE) $(TF) -chdir=terraform/remediation apply -var mode=dry-run
 
-attack: guard-account ## make the 5 risky changes on demo resources and time the reverts
+attack: guard-account ## make the 6 risky changes on demo resources and time the reverts
 	$(PY) scripts/simulate_attacks.py --profile $(ADMIN_PROFILE) --expect-account $(ACCOUNT_ID)
 
 ttr: ## time-to-remediate from the Lambda audit log -> reports/ttr.*

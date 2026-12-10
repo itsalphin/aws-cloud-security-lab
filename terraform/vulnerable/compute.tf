@@ -28,6 +28,10 @@ resource "aws_instance" "legacy" {
   }
 
   tags = merge(local.planted_tags, { Name = "cloudlab-legacy-app" })
+
+  # While EBS encryption by default is on (make down turns it back on), AWS encrypts every
+  # new volume whatever `encrypted` says. Wait until GT-03 has turned it off.
+  depends_on = [aws_ebs_encryption_by_default.off]
 }
 
 resource "aws_ec2_instance_state" "legacy" {
@@ -72,6 +76,11 @@ resource "aws_ebs_volume" "snapshot_source" {
   type              = "gp3"
   encrypted         = false
   tags              = merge(local.planted_tags, { Name = "cloudlab-snapshot-source" })
+
+  # Same reason as aws_instance.legacy. In the second session (2026-12-10) CloudTrail shows
+  # this volume created in the same second encryption by default was turned off; it came
+  # out encrypted, and its snapshot could not be made public (GT-11). Results §8.6.
+  depends_on = [aws_ebs_encryption_by_default.off]
 }
 
 # PLANTED GT-11: made PUBLIC by `scripts/plant.py plant` (Terraform cannot share a

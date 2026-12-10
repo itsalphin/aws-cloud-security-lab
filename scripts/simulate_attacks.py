@@ -7,6 +7,7 @@ Scenarios (all on resources from terraform/vulnerable's `demo` output):
   sg-world    open TCP 22 to 0.0.0.0/0 on the demo security group
   iam-key     create an access key for cloudlab-demo-user (secret discarded, never shown)
   iam-admin   attach AdministratorAccess to cloudlab-demo-user (the user has no credentials)
+  iam-inline  give cloudlab-demo-user an inline policy that allows everything (PutUserPolicy)
   imds        set the stopped demo instance to allow IMDSv1
 
 Safety
@@ -43,6 +44,11 @@ ALL_ON = dict.fromkeys(
     ("BlockPublicAcls", "IgnorePublicAcls", "BlockPublicPolicy", "RestrictPublicBuckets"), True
 )
 PUBLIC_SID = "SimulatedPublicRead"
+INLINE_POLICY = "cloudlab-simulated-admin"
+INLINE_ADMIN_DOC = {
+    "Version": "2012-10-17",
+    "Statement": [{"Effect": "Allow", "Action": "*", "Resource": "*"}],
+}
 
 
 @dataclass
@@ -120,9 +126,12 @@ def s3_public(sess, demo, run: Run, timeout: float, interval: float) -> None:
         # document, the Block Public Access settings, and what an anonymous client gets.
         safe_since: dict[str, float] = {}
         ever_readable = False
+        # The anonymous client's requests, counted: on a reused connection S3 kept allowing
+        # reads until the client moved to a new connection (results §8.3).
+        reads = denied_from_read = 0
 
         def safe() -> bool:
-            nonlocal ever_readable
+            nonlocal ever_readable, reads, denied_from_read
             try:
                 policy = s3.get_bucket_policy(Bucket=bucket)["Policy"]
             except ClientError as exc:
@@ -135,6 +144,12 @@ def s3_public(sess, demo, run: Run, timeout: float, interval: float) -> None:
                 pab = {}
             readable = key is not None and _readable_by_anyone(anonymous, bucket, key)
             ever_readable = ever_readable or readable
+            if key is not None:
+                reads += 1
+                if readable:
+                    denied_from_read = 0
+                elif not denied_from_read:
+                    denied_from_read = reads
             state = {
                 "policy statement gone": PUBLIC_SID not in policy,
                 "Block Public Access on": all(pab.get(k) for k in ALL_ON),
@@ -153,6 +168,8 @@ def s3_public(sess, demo, run: Run, timeout: float, interval: float) -> None:
         seen = ", ".join(f"{name} +{at - t0:.1f}s" for name, at in safe_since.items())
         readable_note = "readable by anyone" if ever_readable else "never seen readable by anyone"
         run.detail = f"{seen}; object {key or '(bucket empty)'} {readable_note}"
+        if ever_readable and denied_from_read:
+            run.detail += f"; anonymous client denied from its request {denied_from_read} of {reads}"
     finally:
         try:
             s3.put_public_access_block(Bucket=bucket, PublicAccessBlockConfiguration=ALL_ON)
@@ -246,6 +263,38 @@ def iam_admin(sess, demo, run: Run, timeout: float, interval: float) -> None:
             run.cleanup = f"FAILED: {exc} - detach AdministratorAccess from {user} NOW"
 
 
+def iam_inline(sess, demo, run: Run, timeout: float, interval: float) -> None:
+    iam, user = sess.client("iam"), demo["iam_user"]
+    seen = False
+
+    def present() -> bool:
+        nonlocal seen
+        found = INLINE_POLICY in iam.list_user_policies(UserName=user)["PolicyNames"]
+        seen = seen or found
+        return found
+
+    try:
+        t0 = _call(
+            run,
+            "PutUserPolicy",
+            lambda: iam.put_user_policy(
+                UserName=user, PolicyName=INLINE_POLICY, PolicyDocument=json.dumps(INLINE_ADMIN_DOC)
+            ),
+        )
+        _finish(run, t0, _wait(lambda: not present(), timeout, interval))
+        if not seen:
+            # IAM reads are eventually consistent: a first poll that misses the new policy
+            # would look like an instant revert. The audit log's TTR does not depend on this.
+            run.detail = "inline policy never seen by a poll; observed_seconds may be too low"
+    finally:
+        try:
+            if present():
+                iam.delete_user_policy(UserName=user, PolicyName=INLINE_POLICY)
+            run.cleanup = "inline admin policy not present"
+        except ClientError as exc:
+            run.cleanup = f"FAILED: {exc} - delete inline policy {INLINE_POLICY} from {user} NOW"
+
+
 def imds(sess, demo, run: Run, timeout: float, interval: float) -> None:
     ec2, iid = sess.client("ec2"), demo["instance_id"]
 
@@ -285,6 +334,7 @@ SCENARIOS = {
     "sg-world": sg_world,
     "iam-key": iam_key,
     "iam-admin": iam_admin,
+    "iam-inline": iam_inline,
     "imds": imds,
 }
 RESOURCE = {
@@ -292,6 +342,7 @@ RESOURCE = {
     "sg-world": "security_group_id",
     "iam-key": "iam_user",
     "iam-admin": "iam_user",
+    "iam-inline": "iam_user",
     "imds": "instance_id",
 }
 
@@ -300,6 +351,8 @@ def preflight(sess, demo) -> None:
     iam, user = sess.client("iam"), demo["iam_user"]
     if iam.list_access_keys(UserName=user)["AccessKeyMetadata"]:
         sys.exit(f"{user} already has access keys - delete them before simulating.")
+    if iam.list_user_policies(UserName=user)["PolicyNames"]:
+        sys.exit(f"{user} already has inline policies - delete them before simulating.")
     try:
         iam.get_login_profile(UserName=user)
         sys.exit(f"{user} has a console password - remove it before simulating.")

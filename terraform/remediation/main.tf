@@ -5,7 +5,9 @@ locals {
   account_id    = data.aws_caller_identity.current.account_id
   partition     = data.aws_partition.current.partition
   function_name = "cloudlab-remediator"
-  src_root      = "${path.module}/../../src"
+  # Built from strings, not from the function resource: the role must exist first.
+  function_arn = "arn:${local.partition}:lambda:${var.region}:${local.account_id}:function:${local.function_name}"
+  src_root     = "${path.module}/../../src"
 
   # The Lambda ships only the modules it imports (enforced by tests/test_lambda_package.py).
   package_files = setunion(
@@ -58,6 +60,23 @@ data "aws_iam_policy_document" "assume_lambda" {
     principals {
       type        = "Service"
       identifiers = ["lambda.amazonaws.com"]
+    }
+
+    # Confused-deputy guard: Lambda may assume this role only for this account's
+    # cloudlab-remediator function. Lambda's guide ("Working with AWS managed policies in
+    # the execution role") says a role trust policy can use these two keys but gives no
+    # Lambda example; results §8.4 records the live test. Only invocation was tested: not
+    # the dead-letter delivery below (the handler never raised), and not a function in a
+    # VPC or with on-failure destinations, which this one does not use.
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [local.account_id]
+    }
+    condition {
+      test     = "ArnLike"
+      variable = "aws:SourceArn"
+      values   = [local.function_arn, "${local.function_arn}:*"]
     }
   }
 }

@@ -100,7 +100,7 @@ your own scanner. Result (2026-12-10): cloudlab 24/25 planted issues, Prowler 20
 vs 28/33 over all labelled issues). Prowler found the public snapshot, which my scanner skips
 until exercise #1 is written. Three of its five misses depend on settings: its object-ACL
 check is off by default, its port checks skip unattached security groups, and I ran it on
-us-east-1 only. The other two are real gaps: its admin-role check skips service roles, and no
+us-east-1 only; a second run with those three settings found all three. The other two are real gaps: its admin-role check skips service roles, and no
 check covers a trust policy with `Principal: {"AWS": "*"}`. It also flagged one negative
 control (NEG-06) as a privilege escalation, although that policy's PassRole only works for
 EC2. I sorted the 63 other FAILs the comparison lists, on resources named "cloudlab": 49
@@ -166,8 +166,11 @@ events under the old names, which made the cause clear. I fixed the rule and rou
 Block Public Access event names from real records, and added a test that every event name in the rule has a
 route. Second, "fixed" was not "private": the remediator fixed the bucket in about 9 s, but
 the attack script's anonymous client could still read the object for about 190 s. A fresh
-`curl` request in a separate test was refused at 9.5 s, and I have not found out why the two
-differ.
+`curl` request in a separate test was refused at 9.5 s. In a second session I changed one
+thing at a time (client, method, endpoint) with seven readers running at once: only the
+connection mattered. A reader whose connection was open before the fix kept reading until
+that connection's 100th request; new connections were refused within seconds. Why S3 does
+that, I don't know (results §8.3).
 
 ---
 

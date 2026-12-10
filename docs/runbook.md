@@ -73,6 +73,13 @@ the 2026-12-10 split. The comparison spots lab resources by "cloudlab" in Prowle
 ARN, so FAILs on resources Prowler names only by ID (instances, volumes, security groups)
 are not in the list.
 
+`make prowler` keeps Prowler's defaults and scans us-east-1 only. Three of its misses on
+2026-12-10 came from those defaults (results §7). To change one setting, run the script
+directly: `ALL_REGIONS=1`, `SCAN_UNUSED=1` (`--scan-unused-services`) or `OBJECT_ACL=1` (the
+object-ACL check on), for example
+`PROFILE=cloudlab-scanner ALL_REGIONS=1 SCAN_UNUSED=1 OBJECT_ACL=1 scripts/run_prowler.sh`, then
+compare its OCSF file with `cloudlab-scan compare-prowler` as the Makefile does.
+
 ## 3. Fix automatically: remediation
 
 Optional first look at dry-run: run `make attack` now. Each change stays in place until
@@ -87,7 +94,7 @@ make enforce
 make attack
 ```
 
-`scripts/simulate_attacks.py` makes five risky changes on the `cloudlab-demo-*` resources
+`scripts/simulate_attacks.py` makes six risky changes on the `cloudlab-demo-*` resources
 (which carry no exception), waits for each to be reverted (up to 300 s each), and always
 puts things back afterwards:
 
@@ -97,6 +104,7 @@ puts things back afterwards:
 | `sg-world` | opens 22/tcp to 0.0.0.0/0 on `cloudlab-demo-sg` | rule revoked |
 | `iam-key` | creates an access key for `cloudlab-demo-user` (secret discarded) | key deactivated; the script deletes it |
 | `iam-admin` | attaches `AdministratorAccess` to `cloudlab-demo-user` | policy detached |
+| `iam-inline` | gives `cloudlab-demo-user` an inline policy that allows everything (`PutUserPolicy`) | inline policy deleted |
 | `imds` | sets the demo instance to IMDSv1-optional | `not-implemented` until you write exercise #2, then reverted |
 
 Results go to `reports/attacks-<time>.jsonl`. The script exits non-zero if any cleanup
@@ -163,7 +171,7 @@ time.
 | `AccessDenied` assuming `cloudlab-scanner` | MFA context missing | [account-setup.md](setup/account-setup.md), step 5 |
 | Scan shows `ERROR` findings | the scanner role cannot read something | the finding's message has the API error; the score marks affected issues "not evaluated", not "missed" |
 | `make attack` says `not-reverted` | remediator in dry-run, not deployed, the event is still on its way, or the rule does not list the event name CloudTrail actually records | `make enforce`; check the Lambda's log group `/aws/lambda/cloudlab-remediator`. If no record for the call shows up there, look up the call in CloudTrail → Event history and compare its event name with `terraform/remediation/event-pattern.json` (that is how the S3 Block Public Access bug was found, see [results](results.md) §7) |
-| s3-public reverts, but the anonymous read stays allowed for minutes | S3 can keep allowing anonymous reads for minutes after the fix. Seen on 2026-12-10 with the attack script's anonymous client (HEAD requests from one boto3 client); a fresh `curl` GET in a separate test was denied at 9.5 s. The cause is not known | expected; `exposed_seconds` in the attack record measures it, see [results](results.md) §7 |
+| s3-public reverts, but the anonymous read stays allowed for minutes | S3 kept allowing anonymous reads on a connection opened before the fix until that connection's 100th request, while new connections were refused within seconds. The attack script's anonymous client reuses one connection and polls about every 2 s, so it stays allowed for about 190 s. Why S3 does this is not known | expected; `exposed_seconds` in the attack record measures it, see [results](results.md) §8.3 |
 | Remediator log says `skipped: out of scope` | resource not tagged `lab=true` | expected for anything outside the lab |
 | Remediator log says `scope-unverified` | Lambda could not read tags | check the Lambda role; it fails safe and does nothing |
 | `terraform destroy` fails on a bucket | objects were added outside Terraform | buckets have `force_destroy = true`; re-run; if it persists, empty it in the console |
