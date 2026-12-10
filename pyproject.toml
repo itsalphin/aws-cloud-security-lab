@@ -19,7 +19,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
   "pytest>=8.3",
-  "pytest-cov>=5.0",
+  "pytest-cov>=7.1.0",
   "moto[ec2,s3,awslambda,events,sns]>=5.0",
   "ruff>=0.6",
 ]
