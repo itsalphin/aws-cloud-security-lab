@@ -41,8 +41,10 @@ If any step failed, fix it and re-run `make down`; it is safe to run twice.
 2. Destroy the bootstrap stack (budget and roles). This needs your `yes` like every other destroy:
 
    ```bash
-   AWS_PROFILE=cloudlab-admin terraform -chdir=terraform/bootstrap destroy
+   AWS_PROFILE=cloudlab-admin .tools/bin/terraform -chdir=terraform/bootstrap destroy
    ```
+
+   Use plain `terraform` if you installed it on your `PATH` rather than in `.tools/bin`.
 
 3. Delete your admin user's access key if you made one.
 4. Close the account if you no longer need it (Account → Close account, as root). On the Free plan the account closes by itself when the plan ends unless you upgrade.

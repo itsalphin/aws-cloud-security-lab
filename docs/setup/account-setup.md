@@ -29,7 +29,7 @@ Signed in as root, open **Security credentials**:
 - Under **Access keys**, confirm there are none. Never create one for root.
 - Under **Account** settings, activate **IAM user and role access to Billing information**, so your admin user can see bills and credits without root.
 
-Store the root password and MFA recovery details in a password manager, then sign out. You need root again only for account and billing tasks that require it.
+Store the root password and MFA recovery details in a password manager, and stay signed in for step 4. After that you need root only for account and billing tasks that require it.
 
 ### 4. Create your daily admin user
 
@@ -38,7 +38,7 @@ Still as root (the last thing you do as root):
 1. IAM → **User groups** → create `Admins` with the AWS managed policy `AdministratorAccess`.
 2. IAM → **Users** → create `lab-admin` with console access and a strong password, and add it to `Admins`.
    Do not start the name with `cloudlab`: the teardown check reports every `cloudlab*` IAM name as a lab leftover.
-3. Sign out, sign in as `lab-admin` with the account's IAM sign-in URL, and assign an MFA device to `lab-admin`.
+3. Sign out, sign in as `lab-admin` with the account's IAM sign-in URL, and assign an MFA device to `lab-admin` (IAM → **Users** → `lab-admin` → **Security credentials** → **Assign MFA device**). Do not skip this one; step 5 checks it.
 
 From now on you work as `lab-admin`, never as root.
 
@@ -62,9 +62,9 @@ aws sts get-caller-identity --profile cloudlab-admin
 
 (`aws login help` shows the options for your CLI version.)
 
-Two things AWS did not document when this was written, so test them rather than assume:
+What was tested on a real account on 2026-12-10 (AWS CLI 2.43.6), and what was not:
 
-- **Does Terraform / boto3 read an `aws login` profile directly?** If `make bootstrap` or `make scan` fails with a credentials error, add a bridge profile that asks the CLI for the credentials, and use it instead:
+- **Terraform and boto3 read an `aws login` profile directly.** Terraform 1.17.3 with AWS provider 6.75.0 needs nothing extra. boto3 needs the `botocore[crt]` extra or it stops with `MissingDependencyException`; this project depends on `boto3[crt]`, so `make setup` installs it (a `.venv` made before that change needs `.venv/bin/pip install -e '.[dev]'` once). If some other tool fails with a credentials error (Prowler installed with pip instead of the Docker image, for example), add a bridge profile that asks the CLI for the credentials, and use `source_profile = cloudlab-admin-bridge` in the two role profiles (step 8):
 
   ```ini
   [profile cloudlab-admin-bridge]
@@ -72,8 +72,10 @@ Two things AWS did not document when this was written, so test them rather than 
   region = us-east-1
   ```
 
-  Then run make with `ADMIN_PROFILE=cloudlab-admin-bridge`, and use `source_profile = cloudlab-admin-bridge` in the two role profiles (step 8).
-- **Do these credentials count as MFA when assuming a role?** The two lab roles require MFA by default. After step 8, `aws sts get-caller-identity --profile cloudlab-scanner` tells you: an `AccessDenied` means they do not. Then use option 2, or set `require_mfa = false` in `terraform/bootstrap/terraform.tfvars` and re-apply (weaker: anyone holding your admin credentials can assume the roles without a second factor).
+- **Not tested yet: do these credentials count as MFA when assuming a role?** The two lab roles require MFA by default (`require_mfa = true`). After step 8, `aws sts get-caller-identity --profile cloudlab-scanner` tells you. If it prints `AccessDenied`:
+  1. Wait half a minute and retry. An IAM change takes a few seconds to apply, and right after `make bootstrap` that alone can refuse you.
+  2. Ask IAM why. The error message ends with an authorization ID; `aws iam-toolbox get-request-authorization-details --authorization-id <id> --profile cloudlab-admin` (in AWS CLI 2.43.6) shows the request context, and `"aws:MultiFactorAuthPresent": "false"` means the session carried no MFA.
+  3. If `lab-admin` has no MFA device (see the check at the end of this step), that is the cause: add one, run `aws login` again, and retry. If it has one and the flag is still `false`, `aws login` does not pass MFA on. Then use option 2, or set `require_mfa = false` in `terraform/bootstrap/terraform.tfvars` and re-apply (weaker: anyone holding your admin credentials can assume the roles without a second factor).
 
 **Option 2: an access key for `lab-admin`, MFA when assuming roles.** IAM → `lab-admin` → **Security credentials** → **Create access key** (use case: CLI), then:
 
@@ -88,6 +90,12 @@ mfa_serial = arn:aws:iam::<account-id>:mfa/<device-name>
 ```
 
 The trade-off: Terraform itself runs on the access key without MFA. Keep the key only in `~/.aws/credentials`, deactivate it in weeks you are not working on the lab, and delete it when you finish.
+
+Whichever option you chose, check that the MFA device from step 4 is there. This must print `1`:
+
+```bash
+aws iam list-mfa-devices --user-name lab-admin --profile cloudlab-admin --query 'length(MFADevices)'
+```
 
 ### 6. Fill in the variables
 
@@ -122,10 +130,10 @@ Creates: the AWS Budget `cloudlab-monthly` ($1, email at 50% and 100% of actual 
 ### 8. Role profiles
 
 ```bash
-terraform -chdir=terraform/bootstrap output -raw aws_config_snippet
+.tools/bin/terraform -chdir=terraform/bootstrap output -raw aws_config_snippet
 ```
 
-Append the output to `~/.aws/config` (add `mfa_serial` lines if you chose option 2), then check both roles:
+(Plain `terraform` if you installed it on your `PATH` rather than in `.tools/bin`.) Append the output to `~/.aws/config` (add `mfa_serial` lines if you chose option 2), then check both roles:
 
 ```bash
 aws sts get-caller-identity --profile cloudlab-scanner
