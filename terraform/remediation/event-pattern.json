@@ -1,0 +1,18 @@
+{
+  "source": ["aws.s3", "aws.ec2", "aws.iam"],
+  "detail-type": ["AWS API Call via CloudTrail"],
+  "detail": {
+    "eventSource": ["s3.amazonaws.com", "ec2.amazonaws.com", "iam.amazonaws.com"],
+    "eventName": [
+      "PutBucketPolicy",
+      "DeletePublicAccessBlock",
+      "PutPublicAccessBlock",
+      "AuthorizeSecurityGroupIngress",
+      "CreateAccessKey",
+      "AttachUserPolicy",
+      "PutUserPolicy",
+      "ModifyInstanceMetadataOptions"
+    ],
+    "errorCode": [{ "exists": false }]
+  }
+}

@@ -1,0 +1,50 @@
+# Which Prowler checks look for the same problem as each ground-truth issue.
+# Check IDs are verified against benchmarks/prowler-checks.txt (Prowler 5.54.0 AWS
+# provider; tests/test_groundtruth_and_prowler.py fails on any unknown ID).
+#
+#   checks:    Prowler check IDs that detect THIS issue (empty = no equivalent check)
+#   resource:  optional glob matched against Prowler's resource UID/name. Omit it to
+#              match through our own scan inventory (Prowler names a security group
+#              by sg-id, ground truth by group name - the inventory links the two).
+#              Account-level checks use "*": the lab account is dedicated to the lab.
+#   related:   checks that catch a precondition or neighbour of the issue, not the
+#              issue itself. Reported for context, never counted as a detection.
+
+GT-01: {checks: [s3_account_level_public_access_blocks], resource: "*"}
+GT-02: {checks: [iam_password_policy_minimum_length_14, iam_password_policy_reuse_24], resource: "*"}
+GT-03: {checks: [ec2_ebs_default_encryption], resource: "*"}
+GT-04: {checks: [s3_bucket_public_access]}
+GT-05: {checks: [s3_bucket_level_public_access_block]}
+GT-06: {checks: [], related: [s3_bucket_acl_prohibited, s3_bucket_public_access]}
+GT-07:
+  checks:
+    - ec2_securitygroup_allow_ingress_from_internet_to_tcp_port_22
+    - ec2_securitygroup_allow_ingress_from_internet_to_tcp_port_3389
+GT-08: {checks: [ec2_securitygroup_allow_ingress_from_internet_to_tcp_port_mysql_3306]}
+GT-09: {checks: [ec2_instance_imdsv2_enabled]}
+GT-10: {checks: [ec2_ebs_volume_encryption]}
+GT-11: {checks: [ec2_ebs_public_snapshot], resource: "*"}
+GT-12: {checks: [vpc_flow_logs_enabled]}
+GT-13: {checks: [iam_user_mfa_enabled_console_access]}
+GT-14: {checks: [iam_policy_attached_only_to_group_or_roles]}
+GT-15: {checks: [iam_customer_attached_policy_no_administrative_privileges]}
+GT-16: {checks: [iam_inline_policy_no_administrative_privileges], resource: "*cloudlab-legacy-admin*"}
+GT-17: {checks: [], related: [iam_role_cross_service_confused_deputy_prevention]}
+GT-18:
+  checks: [iam_policy_allows_privilege_escalation, iam_inline_policy_allows_privilege_escalation]
+  resource: "*cloudlab-ci-deployer*"
+GT-19: {checks: [iam_role_administratoraccess_policy], resource: "*cloudlab-lambda-admin*"}
+GT-20: {checks: [awslambda_function_no_secrets_in_variables]}
+GT-21: {checks: [s3_bucket_secure_transport_policy]}
+GT-22: {checks: [cloudtrail_multi_region_enabled], resource: "*"}
+GT-23: {checks: [cloudtrail_log_file_validation_enabled]}
+GT-24: {checks: [cloudtrail_logs_s3_bucket_access_logging_enabled], resource: "*cloudlab-trail"}
+GT-25: {checks: [s3_bucket_level_public_access_block]}
+GT-30: {checks: [cloudtrail_kms_encryption_enabled]}
+GT-31: {checks: [config_recorder_all_regions_enabled], resource: "*"}
+GT-40: {checks: [s3_bucket_server_access_logging_enabled]}
+GT-41: {checks: [s3_bucket_object_versioning]}
+GT-42: {checks: [s3_bucket_secure_transport_policy]}
+GT-43: {checks: [iam_policy_attached_only_to_group_or_roles]}
+GT-44: {checks: [iam_aws_attached_policy_no_administrative_privileges]}
+GT-45: {checks: [ec2_ebs_volume_encryption]}

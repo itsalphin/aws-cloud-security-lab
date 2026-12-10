@@ -1,0 +1,38 @@
+{
+  "version": "0",
+  "id": "11111111-2222-4333-8444-555555555555",
+  "detail-type": "AWS API Call via CloudTrail",
+  "source": "aws.iam",
+  "account": "123456789012",
+  "time": "2026-12-10T10:00:04Z",
+  "region": "us-east-1",
+  "resources": [],
+  "detail": {
+    "eventVersion": "1.09",
+    "userIdentity": {
+      "type": "IAMUser",
+      "principalId": "AIDAEXAMPLEADMIN0000",
+      "arn": "arn:aws:iam::123456789012:user/lab-admin",
+      "accountId": "123456789012",
+      "userName": "lab-admin"
+    },
+    "eventTime": "2026-12-10T10:00:00Z",
+    "eventSource": "iam.amazonaws.com",
+    "eventName": "PutUserPolicy",
+    "awsRegion": "us-east-1",
+    "sourceIPAddress": "198.51.100.7",
+    "userAgent": "Boto3/1.35.0 md/Botocore#1.35.0 cloudlab-simulate-attacks",
+    "requestParameters": {
+      "userName": "cloudlab-demo-user",
+      "policyName": "break-glass",
+      "policyDocument": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": \"*\", \"Resource\": \"*\"}]}"
+    },
+    "responseElements": null,
+    "eventID": "00000000-0000-4000-8000-271429306364",
+    "readOnly": false,
+    "eventType": "AwsApiCall",
+    "managementEvent": true,
+    "recipientAccountId": "123456789012",
+    "eventCategory": "Management"
+  }
+}

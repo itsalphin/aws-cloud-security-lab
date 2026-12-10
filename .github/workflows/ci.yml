@@ -1,0 +1,55 @@
+# Lint + tests. Everything runs against moto: no AWS account, no credentials, no cost.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Belt and braces: make sure nothing can reach a real account or the instance metadata service.
+      AWS_ACCESS_KEY_ID: testing
+      AWS_SECRET_ACCESS_KEY: testing
+      AWS_DEFAULT_REGION: us-east-1
+      AWS_EC2_METADATA_DISABLED: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        run: pip install -e '.[dev]'
+
+      - name: Ruff
+        run: |
+          ruff check src tests scripts
+          ruff format --check src tests scripts
+
+      - name: Tests (moto)
+        run: pytest --cov --cov-report=term --cov-report=xml
+
+      - name: Exercises still open?
+        if: always()
+        run: |
+          {
+            echo "### Exercises"
+            pytest -m exercise -q -rxX -p no:cacheprovider --no-cov 2>&1 | tail -n 8 | sed 's/^/    /'
+            echo
+            echo "XFAIL = still yours to write (docs/exercises.md). XPASS(strict) fails the build: remove the xfail marker."
+          } >> "$GITHUB_STEP_SUMMARY"

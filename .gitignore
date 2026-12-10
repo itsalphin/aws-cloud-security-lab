@@ -1,0 +1,54 @@
+# --- Terraform: state can contain secrets and account details. NEVER commit it. ---
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+# Real variable files stay local; only the *.example files are committed.
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+# Lambda bundles built by Terraform's archive provider
+**/.build/
+
+# --- Local tooling (Terraform/tflint binaries, Checkov venv) ---
+.tools/
+
+# --- Python ---
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage.xml
+htmlcov/
+dist/
+build/
+
+# --- Scan output from a real account (account IDs, ARNs, resource names) ---
+reports/
+reports-archive/
+
+# --- Secrets and credentials ---
+.env
+.env.*
+*.pem
+*.key
+credentials
+.aws/
+
+# --- OS / editors ---
+.DS_Store
+.idea/
+.vscode/

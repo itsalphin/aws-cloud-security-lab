@@ -1,0 +1,37 @@
+# pip install pre-commit && pre-commit install
+# Local hooks only: they use the tools this repo already installs (ruff in .venv,
+# terraform in .tools/bin or on PATH), so there is nothing extra to download.
+repos:
+  - repo: local
+    hooks:
+      - id: no-terraform-state
+        name: never commit Terraform state, plans or real tfvars
+        entry: "Terraform state/plans/tfvars can contain secrets and account details: do not commit them."
+        language: fail
+        files: '(\.tfstate(\..*)?|\.tfplan|(^|/)tfplan|\.tfvars(\.json)?)$'
+        exclude: '\.tfvars\.example$'
+      - id: no-private-keys
+        name: no private keys
+        entry: '-----BEGIN [A-Z ]*PRIVATE KEY-----'
+        language: pygrep
+      - id: no-aws-access-keys
+        name: no AWS access key IDs
+        entry: '\b(AKIA|ASIA)[0-9A-Z]{16}\b'
+        language: pygrep
+        exclude: '^(tests/|src/cloudlab/checks/lambda_env_secrets\.py)'
+      - id: ruff-check
+        name: ruff check
+        entry: .venv/bin/ruff check --fix
+        language: system
+        types: [python]
+      - id: ruff-format
+        name: ruff format
+        entry: .venv/bin/ruff format
+        language: system
+        types: [python]
+      - id: terraform-fmt
+        name: terraform fmt
+        entry: bash -c 'tf=.tools/bin/terraform; [ -x "$tf" ] || tf=terraform; "$tf" fmt -recursive terraform'
+        language: system
+        files: '\.tf$'
+        pass_filenames: false

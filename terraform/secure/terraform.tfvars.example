@@ -1,0 +1,3 @@
+# Only needed if you decide to apply this stack (not part of the normal lab flow;
+# it creates a customer managed KMS key, $1/month prorated).
+expected_account_id = "123456789012"

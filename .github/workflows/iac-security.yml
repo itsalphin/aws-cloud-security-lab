@@ -1,0 +1,134 @@
+# Shift-left checks for terraform/: fmt + validate, tflint and Checkov.
+#
+#   * bootstrap / remediation / secure / modules must have ZERO Checkov failures. Every
+#     suppression is an inline `#checkov:skip=ID:reason` and is audited by
+#     scripts/list_suppressions.py --check. Their SARIF goes to the Security tab.
+#   * vulnerable/ is EXPECTED to fail. Its results are kept as an artifact and summarised
+#     against ground-truth.yaml (which planted issues IaC scanning catches), but not sent
+#     to the Security tab, where 90+ intentional alerts would bury real ones.
+name: iac-security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 4 * * 1" # weekly, picks up new Checkov rules
+
+permissions:
+  contents: read
+
+env:
+  BC_SKIP_MAPPING: "TRUE" # Checkov: no guideline download from Prisma Cloud; results unaffected
+  TERRAFORM_VERSION: "1.17.3"
+  TFLINT_VERSION: "v0.66.0"
+  CHECKOV_VERSION: "3.4.14"
+
+jobs:
+  terraform:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+      - name: fmt
+        run: terraform fmt -check -recursive terraform
+      - name: validate
+        run: |
+          for stack in bootstrap vulnerable remediation secure; do
+            terraform -chdir=terraform/$stack init -backend=false -input=false >/dev/null
+            terraform -chdir=terraform/$stack validate
+          done
+
+  tflint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
+        with:
+          tflint_version: ${{ env.TFLINT_VERSION }}
+      - name: tflint
+        env:
+          GITHUB_TOKEN: ${{ github.token }} # avoids API rate limits when installing the AWS ruleset
+        run: |
+          tflint --init --config "$PWD/.tflint.hcl"
+          tflint --recursive --config "$PWD/.tflint.hcl" --format compact
+          tflint --recursive --config "$PWD/.tflint.hcl" --format sarif > tflint.sarif || true
+      - name: Upload tflint SARIF
+        if: always() && !github.event.repository.private
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: tflint.sarif
+          category: tflint
+
+  checkov:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install "checkov==${CHECKOV_VERSION}" PyYAML
+
+      # One run over terraform/ minus the vulnerable stack. (Several -d flags in one
+      # Checkov 3.4.14 run scanned only the first directory, so do not go back to that.)
+      - name: Hardened stacks must be clean
+        run: |
+          checkov -d terraform --skip-path terraform/vulnerable \
+            --framework terraform --quiet --compact -o cli -o sarif --output-file-path console,checkov-hardened.sarif
+
+      - name: Every suppression has a reason
+        if: always()
+        run: python scripts/list_suppressions.py --check >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload hardened SARIF to the Security tab
+        if: always() && !github.event.repository.private
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: checkov-hardened.sarif
+          category: checkov-hardened
+
+      - name: Vulnerable stack must fail (expected)
+        if: always()
+        run: |
+          checkov -d terraform/vulnerable --framework terraform --quiet -o json > checkov-vulnerable.json || true
+          python - <<'PY'
+          import json, sys
+          data = json.load(open("checkov-vulnerable.json"))
+          reports = data if isinstance(data, list) else [data]
+          failed = sum(r["summary"]["failed"] for r in reports)
+          print(f"Checkov failures in terraform/vulnerable: {failed}")
+          sys.exit(0 if failed else "terraform/vulnerable is supposed to fail Checkov - did scanning break?")
+          PY
+          {
+            echo "### Which planted issues does Checkov catch before deploy?"
+            python scripts/iac_coverage.py checkov-vulnerable.json --json iac-coverage.json
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep vulnerable-stack results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: checkov-vulnerable
+          path: |
+            checkov-vulnerable.json
+            iac-coverage.json
+          if-no-files-found: ignore

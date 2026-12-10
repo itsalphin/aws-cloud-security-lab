@@ -1,0 +1,16 @@
+{
+  "_comment": "Expected EventBridge pattern results for each fixture. Used by tests/test_remediator.py (moto's matcher) and scripts/test_event_patterns.py (the real TestEventPattern API).",
+  "put_bucket_policy": true,
+  "delete_public_access_block": true,
+  "put_public_access_block_off": true,
+  "authorize_sg_world": true,
+  "authorize_sg_private": true,
+  "create_access_key": true,
+  "attach_user_policy_admin": true,
+  "put_user_policy_admin": true,
+  "modify_imds_optional": true,
+  "modify_imds_required": true,
+  "put_bucket_policy_by_remediator": true,
+  "put_bucket_policy_failed": false,
+  "run_instances": false
+}

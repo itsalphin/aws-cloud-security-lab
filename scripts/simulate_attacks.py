@@ -1,0 +1,311 @@
+#!/usr/bin/env python3
+"""Make the risky changes the remediator watches for, on the DEMO resources only, and
+time how long each takes to be reverted.
+
+Scenarios (all on resources from terraform/vulnerable's `demo` output):
+  s3-public   delete the demo bucket's Block Public Access, add a public-read statement
+  sg-world    open TCP 22 to 0.0.0.0/0 on the demo security group
+  iam-key     create an access key for cloudlab-demo-user (secret discarded, never shown)
+  iam-admin   attach AdministratorAccess to cloudlab-demo-user (the user has no credentials)
+  imds        set the stopped demo instance to allow IMDSv1
+
+Safety
+  * Every scenario restores the original state in a `finally` block, reverted or not.
+  * The demo bucket holds one dummy text file; the demo instance is stopped, has no
+    public IP and sits in a subnet with no internet route; the demo user has no
+    password and (outside the iam-key scenario) no keys.
+  * Refuses to run unless --expect-account matches the credentials.
+
+Timing: `observed_seconds` runs from the moment the risky API call returned to the first
+poll that saw the safe state again (resolution = --interval). The Lambda's own audit
+records measure from CloudTrail's eventTime; scripts/measure_ttr.py joins both.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
+from typing import Any
+
+from _lab import REPORTS, error_code, iso, now, require_account, session, tf_outputs
+from botocore.exceptions import ClientError
+
+ADMIN_ARN = "arn:aws:iam::aws:policy/AdministratorAccess"
+ALL_ON = dict.fromkeys(
+    ("BlockPublicAcls", "IgnorePublicAcls", "BlockPublicPolicy", "RestrictPublicBuckets"), True
+)
+
+
+@dataclass
+class Run:
+    scenario: str
+    resource: str
+    calls: list[dict[str, str]] = field(default_factory=list)
+    outcome: str = "pending"  # reverted | not-reverted | prevented | error
+    observed_seconds: float | None = None
+    detail: str = ""
+    cleanup: str = "pending"
+
+
+def _wait(check: Callable[[], bool], timeout: float, interval: float) -> float | None:
+    start = time.monotonic()
+    while time.monotonic() - start < timeout:
+        if check():
+            return time.monotonic()
+        time.sleep(interval)
+    return None
+
+
+def _call(run: Run, name: str, fn: Callable[[], Any]) -> float:
+    fn()
+    t = time.monotonic()
+    run.calls.append({"api": name, "returned_at": iso(now())})
+    return t
+
+
+# ---------------------------------------------------------------- scenarios
+def s3_public(sess, demo, run: Run, timeout: float, interval: float) -> None:
+    s3, bucket = sess.client("s3"), demo["bucket"]
+    try:
+        original = s3.get_bucket_policy(Bucket=bucket)["Policy"]
+    except ClientError as exc:
+        if error_code(exc) != "NoSuchBucketPolicy":
+            raise
+        original = None  # cleanup then deletes the policy this scenario adds
+    try:
+        _call(run, "DeletePublicAccessBlock", lambda: s3.delete_public_access_block(Bucket=bucket))
+        doc = json.loads(original) if original else {"Version": "2012-10-17", "Statement": []}
+        doc["Statement"].append(
+            {
+                "Sid": "SimulatedPublicRead",
+                "Effect": "Allow",
+                "Principal": "*",
+                "Action": "s3:GetObject",
+                "Resource": f"arn:aws:s3:::{bucket}/*",
+            }
+        )
+        try:
+            t0 = _call(
+                run, "PutBucketPolicy", lambda: s3.put_bucket_policy(Bucket=bucket, Policy=json.dumps(doc))
+            )
+        except ClientError as exc:
+            run.outcome, run.detail = "prevented", f"PutBucketPolicy refused: {error_code(exc)}"
+            return
+
+        def safe() -> bool:
+            try:
+                public = s3.get_bucket_policy_status(Bucket=bucket)["PolicyStatus"]["IsPublic"]
+            except ClientError as exc:
+                public = error_code(exc) != "NoSuchBucketPolicy"
+            try:
+                pab = s3.get_public_access_block(Bucket=bucket)["PublicAccessBlockConfiguration"]
+            except ClientError:
+                pab = {}
+            return not public and all(pab.get(k) for k in ALL_ON)
+
+        _finish(run, t0, _wait(safe, timeout, interval))
+    finally:
+        try:
+            s3.put_public_access_block(Bucket=bucket, PublicAccessBlockConfiguration=ALL_ON)
+            if original:
+                s3.put_bucket_policy(Bucket=bucket, Policy=original)
+            else:
+                s3.delete_bucket_policy(Bucket=bucket)
+            run.cleanup = "restored Block Public Access and the original policy"
+        except ClientError as exc:
+            run.cleanup = f"FAILED: {exc} - restore the demo bucket by hand (terraform apply)"
+
+
+def sg_world(sess, demo, run: Run, timeout: float, interval: float) -> None:
+    ec2, gid = sess.client("ec2"), demo["security_group_id"]
+    perm = {
+        "IpProtocol": "tcp",
+        "FromPort": 22,
+        "ToPort": 22,
+        "IpRanges": [{"CidrIp": "0.0.0.0/0", "Description": "cloudlab simulated attack"}],
+    }
+
+    def open_rule() -> bool:
+        sg = ec2.describe_security_groups(GroupIds=[gid])["SecurityGroups"][0]
+        return any(
+            p.get("FromPort") == 22 and any(r.get("CidrIp") == "0.0.0.0/0" for r in p.get("IpRanges", []))
+            for p in sg.get("IpPermissions", [])
+        )
+
+    try:
+        t0 = _call(
+            run,
+            "AuthorizeSecurityGroupIngress",
+            lambda: ec2.authorize_security_group_ingress(GroupId=gid, IpPermissions=[perm]),
+        )
+        _finish(run, t0, _wait(lambda: not open_rule(), timeout, interval))
+    finally:
+        try:
+            if open_rule():
+                ec2.revoke_security_group_ingress(GroupId=gid, IpPermissions=[perm])
+            run.cleanup = "no world-open rule left"
+        except ClientError as exc:
+            run.cleanup = f"FAILED: {exc}"
+
+
+def iam_key(sess, demo, run: Run, timeout: float, interval: float) -> None:
+    iam, user = sess.client("iam"), demo["iam_user"]
+    key_id: str | None = None
+    try:
+
+        def create() -> None:
+            nonlocal key_id
+            key_id = iam.create_access_key(UserName=user)["AccessKey"]["AccessKeyId"]  # secret dropped here
+
+        t0 = _call(run, "CreateAccessKey", create)
+        run.resource = f"{user}/{key_id}"
+
+        def inactive() -> bool:
+            keys = iam.list_access_keys(UserName=user)["AccessKeyMetadata"]
+            return all(k["Status"] == "Inactive" for k in keys if k["AccessKeyId"] == key_id)
+
+        _finish(run, t0, _wait(inactive, timeout, interval))
+    finally:
+        try:
+            if key_id:
+                iam.delete_access_key(UserName=user, AccessKeyId=key_id)
+            run.cleanup = "access key deleted"
+        except ClientError as exc:
+            run.cleanup = f"FAILED: {exc} - delete key {key_id} of {user} NOW"
+
+
+def iam_admin(sess, demo, run: Run, timeout: float, interval: float) -> None:
+    iam, user = sess.client("iam"), demo["iam_user"]
+
+    def attached() -> bool:
+        return any(
+            p["PolicyArn"] == ADMIN_ARN
+            for p in iam.list_attached_user_policies(UserName=user)["AttachedPolicies"]
+        )
+
+    try:
+        t0 = _call(
+            run, "AttachUserPolicy", lambda: iam.attach_user_policy(UserName=user, PolicyArn=ADMIN_ARN)
+        )
+        _finish(run, t0, _wait(lambda: not attached(), timeout, interval))
+    finally:
+        try:
+            if attached():
+                iam.detach_user_policy(UserName=user, PolicyArn=ADMIN_ARN)
+            run.cleanup = "AdministratorAccess not attached"
+        except ClientError as exc:
+            run.cleanup = f"FAILED: {exc} - detach AdministratorAccess from {user} NOW"
+
+
+def imds(sess, demo, run: Run, timeout: float, interval: float) -> None:
+    ec2, iid = sess.client("ec2"), demo["instance_id"]
+
+    def tokens() -> str:
+        return ec2.describe_instances(InstanceIds=[iid])["Reservations"][0]["Instances"][0][
+            "MetadataOptions"
+        ]["HttpTokens"]
+
+    try:
+        t0 = _call(
+            run,
+            "ModifyInstanceMetadataOptions",
+            lambda: ec2.modify_instance_metadata_options(InstanceId=iid, HttpTokens="optional"),
+        )
+        _finish(run, t0, _wait(lambda: tokens() == "required", timeout, interval))
+        if run.outcome == "not-reverted":
+            run.detail = (
+                "If the audit log says not-implemented, finish EXERCISE #2 (fixes/ec2.require_imdsv2)."
+            )
+    finally:
+        try:
+            ec2.modify_instance_metadata_options(InstanceId=iid, HttpTokens="required")
+            run.cleanup = "IMDSv2 required again"
+        except ClientError as exc:
+            run.cleanup = f"FAILED: {exc}"
+
+
+def _finish(run: Run, t0: float, t1: float | None) -> None:
+    if t1 is None:
+        run.outcome = "not-reverted"
+    else:
+        run.outcome, run.observed_seconds = "reverted", round(t1 - t0, 1)
+
+
+SCENARIOS = {
+    "s3-public": s3_public,
+    "sg-world": sg_world,
+    "iam-key": iam_key,
+    "iam-admin": iam_admin,
+    "imds": imds,
+}
+RESOURCE = {
+    "s3-public": "bucket",
+    "sg-world": "security_group_id",
+    "iam-key": "iam_user",
+    "iam-admin": "iam_user",
+    "imds": "instance_id",
+}
+
+
+def preflight(sess, demo) -> None:
+    iam, user = sess.client("iam"), demo["iam_user"]
+    if iam.list_access_keys(UserName=user)["AccessKeyMetadata"]:
+        sys.exit(f"{user} already has access keys - delete them before simulating.")
+    try:
+        iam.get_login_profile(UserName=user)
+        sys.exit(f"{user} has a console password - remove it before simulating.")
+    except ClientError as exc:
+        if error_code(exc) != "NoSuchEntity":
+            raise
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--scenario", action="append", choices=list(SCENARIOS), help="default: all")
+    p.add_argument("--profile", help="admin profile (default: AWS_PROFILE)")
+    p.add_argument("--expect-account", required=True)
+    p.add_argument("--timeout", type=float, default=300, help="seconds to wait for a revert (default 300)")
+    p.add_argument("--interval", type=float, default=1.0, help="poll interval in seconds (default 1)")
+    p.add_argument("--repeat", type=int, default=1, help="run each scenario N times (default 1)")
+    args = p.parse_args(argv)
+
+    vulnerable = tf_outputs("vulnerable")
+    remediation = tf_outputs("remediation", required=False)
+    sess = session(args.profile, vulnerable["region"])
+    require_account(sess, args.expect_account)
+    demo = vulnerable["demo"]
+    mode = remediation.get("mode")
+    if not mode:
+        print("WARNING: remediation stack not applied - nothing will revert; every scenario will time out.")
+    elif mode != "enforce":
+        print(f"NOTE: remediator mode is {mode!r}: it will log and alert but not revert.")
+    preflight(sess, demo)
+
+    REPORTS.mkdir(exist_ok=True)
+    out = REPORTS / f"attacks-{now():%Y%m%dT%H%M%SZ}.jsonl"
+    runs: list[Run] = []
+    for _ in range(args.repeat):
+        for name in args.scenario or list(SCENARIOS):
+            run = Run(name, str(demo[RESOURCE[name]]))
+            print(f"--> {name} on {run.resource} ...", flush=True)
+            try:
+                SCENARIOS[name](sess, demo, run, args.timeout, args.interval)
+            except ClientError as exc:
+                run.outcome, run.detail = "error", str(exc)
+            runs.append(run)
+            with out.open("a", encoding="utf-8") as fh:
+                fh.write(
+                    json.dumps({"record_type": "cloudlab.attack/v1", "mode": mode, **asdict(run)}) + "\n"
+                )
+            secs = f"{run.observed_seconds}s" if run.observed_seconds is not None else "-"
+            print(f"    {run.outcome:13} {secs:>8}  cleanup: {run.cleanup}  {run.detail}")
+    print(f"\nwrote {out}")
+    return 1 if any(r.cleanup.startswith("FAILED") for r in runs) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

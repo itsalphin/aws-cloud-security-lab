@@ -1,0 +1,17 @@
+# Verdicts for FAIL findings that ground-truth.yaml does not label - things that exist
+# in every new AWS account, or in your account before the lab. `cloudlab-scan score`
+# lists any unlabeled finding it cannot resolve here; add a rule only after you have
+# looked at the resource.  verdict: true_positive | false_positive
+#
+#   check:    check id
+#   resource: glob matched against the finding's resource name, id or ARN
+
+- check: vpc_flow_logs_enabled
+  resource: "default"
+  verdict: true_positive
+  reason: The default VPC AWS creates in every region has no flow logs. Not part of the lab.
+
+- check: vpc_default_sg_restricts_all
+  resource: "default (default-vpc)"
+  verdict: true_positive
+  reason: AWS creates the default VPC's default security group with allow-all-from-self rules.

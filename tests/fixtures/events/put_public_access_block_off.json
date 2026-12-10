@@ -1,0 +1,44 @@
+{
+  "version": "0",
+  "id": "11111111-2222-4333-8444-555555555555",
+  "detail-type": "AWS API Call via CloudTrail",
+  "source": "aws.s3",
+  "account": "123456789012",
+  "time": "2026-12-10T10:00:04Z",
+  "region": "us-east-1",
+  "resources": [],
+  "detail": {
+    "eventVersion": "1.09",
+    "userIdentity": {
+      "type": "IAMUser",
+      "principalId": "AIDAEXAMPLEADMIN0000",
+      "arn": "arn:aws:iam::123456789012:user/lab-admin",
+      "accountId": "123456789012",
+      "userName": "lab-admin"
+    },
+    "eventTime": "2026-12-10T10:00:00Z",
+    "eventSource": "s3.amazonaws.com",
+    "eventName": "PutPublicAccessBlock",
+    "awsRegion": "us-east-1",
+    "sourceIPAddress": "198.51.100.7",
+    "userAgent": "Boto3/1.35.0 md/Botocore#1.35.0 cloudlab-simulate-attacks",
+    "requestParameters": {
+      "publicAccessBlock": "",
+      "bucketName": "cloudlab-demo-123456789012",
+      "PublicAccessBlockConfiguration": {
+        "xmlns": "http://s3.amazonaws.com/doc/2006-03-01/",
+        "BlockPublicAcls": false,
+        "IgnorePublicAcls": false,
+        "BlockPublicPolicy": false,
+        "RestrictPublicBuckets": false
+      }
+    },
+    "responseElements": null,
+    "eventID": "00000000-0000-4000-8000-619653430336",
+    "readOnly": false,
+    "eventType": "AwsApiCall",
+    "managementEvent": true,
+    "recipientAccountId": "123456789012",
+    "eventCategory": "Management"
+  }
+}

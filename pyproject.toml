@@ -1,0 +1,61 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "cloudlab"
+version = "0.1.0"
+description = "Break it, catch it, fix it automatically: an AWS security lab with a CIS-mapped scanner and event-driven auto-remediation."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+dependencies = [
+  "boto3>=1.35",
+  "PyYAML>=6.0",
+  "Jinja2>=3.1",
+  "rich>=13.7",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.3",
+  "pytest-cov>=5.0",
+  "moto[ec2,s3,awslambda,events,sns]>=5.0",
+  "ruff>=0.6",
+]
+
+[project.scripts]
+cloudlab-scan = "cloudlab.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/cloudlab"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+  "exercise: a test for code the project owner writes themselves (see docs/exercises.md)",
+]
+
+[tool.coverage.run]
+source = ["cloudlab"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF", "C4", "PT"]
+ignore = [
+  "S311",   # random is not used for crypto anywhere; secrets module is used where it matters
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "S108", "PT018"]  # PT018: compound asserts read fine in tests
+"scripts/**" = ["S603", "S607", "E501"]  # E501: long user-facing messages; code itself is ruff-formatted

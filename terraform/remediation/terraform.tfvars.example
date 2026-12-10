@@ -1,0 +1,4 @@
+# Copy to terraform.tfvars (git-ignored).
+expected_account_id = "123456789012"
+alert_email         = "you@example.com" # confirm the subscription email AWS sends you
+# mode is set by the Makefile: `make up` deploys dry-run, `make enforce` switches to enforce.

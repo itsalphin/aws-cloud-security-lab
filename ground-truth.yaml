@@ -1,0 +1,442 @@
+# Ground truth for the lab: every issue that terraform/vulnerable (plus scripts/plant.py)
+# puts into the account, and the resources that must NOT be flagged.
+#
+# Categories
+#   planted        deliberately introduced; the scanner is scored on these
+#   incidental     unavoidable side effects of planting (counted in detection_all only)
+#   accepted-risk  real gaps left open on purpose, usually because fixing costs money
+#
+# resource.name is matched (glob) against the finding's resource name, id or ARN.
+# {account_id} is replaced with the scanned account's ID.
+# iac: where the issue lives in Terraform and which Checkov IDs describe it - used by
+# scripts/iac_coverage.py to measure what shift-left scanning catches before deploy.
+#
+# The scanner, Prowler and Checkov never read this file; only the scoring does.
+
+issues:
+  # ---------------------------------------------------------------- account
+  - id: GT-01
+    title: Account-level S3 Block Public Access is off
+    category: planted
+    area: s3
+    resource: {type: "AWS::::Account", name: "{account_id}"}
+    detected_by: [s3_account_public_access_block]
+    severity: high
+    cis: ["2.1.4"]
+    planted_in: terraform/vulnerable/account.tf
+    iac: {resource: aws_s3_account_public_access_block.planted, checkov: []}
+    dedicated_account_only: true  # not planted when existing_account_mode = true
+
+  - id: GT-02
+    title: Weak IAM password policy (length 8, no reuse prevention)
+    category: planted
+    area: iam
+    resource: {type: "AWS::::Account", name: "password-policy"}
+    detected_by: [iam_password_policy]
+    severity: medium
+    cis: ["1.8", "1.9"]
+    planted_in: terraform/vulnerable/account.tf
+    iac: {resource: aws_iam_account_password_policy.weak, checkov: [CKV_AWS_10, CKV_AWS_13]}
+    dedicated_account_only: true  # not planted when existing_account_mode = true
+
+  - id: GT-03
+    title: EBS encryption by default is off
+    category: planted
+    area: ec2
+    resource: {type: "AWS::::Account", name: "ebs-default-encryption/*"}
+    detected_by: [ebs_default_encryption]
+    severity: medium
+    cis: ["2.2.1"]
+    planted_in: terraform/vulnerable/account.tf
+    iac: {resource: aws_ebs_encryption_by_default.off, checkov: [CKV_AWS_106]}
+    dedicated_account_only: true  # not planted when existing_account_mode = true
+
+  # --------------------------------------------------------------------- S3
+  - id: GT-04
+    title: Bucket policy lets anyone read every object
+    category: planted
+    area: s3
+    resource: {type: "AWS::S3::Bucket", name: "cloudlab-public-{account_id}"}
+    detected_by: [s3_bucket_policy_public]
+    severity: critical
+    planted_in: terraform/vulnerable/storage.tf
+    iac: {resource: aws_s3_bucket_policy.public, checkov: [CKV_AWS_70]}
+    dedicated_account_only: true  # not planted when existing_account_mode = true
+
+  - id: GT-05
+    title: Bucket-level Block Public Access off on the public bucket
+    category: planted
+    area: s3
+    resource: {type: "AWS::S3::Bucket", name: "cloudlab-public-{account_id}"}
+    detected_by: [s3_bucket_public_access_block]
+    severity: high
+    cis: ["2.1.4"]
+    planted_in: terraform/vulnerable/storage.tf
+    iac: {resource: aws_s3_bucket_public_access_block.public, checkov: [CKV_AWS_53, CKV_AWS_54, CKV_AWS_55, CKV_AWS_56]}
+
+  - id: GT-06
+    title: An object is public through its ACL (public-read)
+    category: planted
+    area: s3
+    resource: {type: "AWS::S3::Bucket", name: "cloudlab-acl-{account_id}"}
+    detected_by: [s3_object_public_acl]
+    severity: critical
+    planted_in: terraform/vulnerable/storage.tf
+    iac: {resource: aws_s3_object.acl_public, checkov: []}
+    dedicated_account_only: true  # not planted when existing_account_mode = true
+    notes: Checkov flags the ownership setting that allows ACLs (CKV2_AWS_65), not the public object.
+
+  - id: GT-21
+    title: Public bucket accepts plain-HTTP requests (no aws:SecureTransport deny)
+    category: planted
+    area: s3
+    resource: {type: "AWS::S3::Bucket", name: "cloudlab-public-{account_id}"}
+    detected_by: [s3_bucket_tls_only]
+    severity: medium
+    cis: ["2.1.1"]
+    planted_in: terraform/vulnerable/storage.tf
+    iac: {resource: aws_s3_bucket_policy.public, checkov: []}
+
+  - id: GT-25
+    title: Bucket-level Block Public Access off on the ACL bucket
+    category: planted
+    area: s3
+    resource: {type: "AWS::S3::Bucket", name: "cloudlab-acl-{account_id}"}
+    detected_by: [s3_bucket_public_access_block]
+    severity: high
+    cis: ["2.1.4"]
+    planted_in: terraform/vulnerable/storage.tf
+    iac: {resource: aws_s3_bucket_public_access_block.acl, checkov: [CKV_AWS_53, CKV_AWS_54, CKV_AWS_55, CKV_AWS_56]}
+
+  # ----------------------------------------------------------- EC2 and VPC
+  - id: GT-07
+    title: SSH (22) and RDP (3389) open to 0.0.0.0/0
+    category: planted
+    area: network
+    resource: {type: "AWS::EC2::SecurityGroup", name: "cloudlab-open-admin"}
+    detected_by: [ec2_sg_admin_ports_open]
+    severity: high
+    cis: ["5.2"]
+    planted_in: terraform/vulnerable/network.tf
+    iac: {resource: aws_vpc_security_group_ingress_rule.ssh_world, checkov: [CKV_AWS_24]}
+    notes: Attached only to a stopped instance in a subnet with no internet route.
+
+  - id: GT-08
+    title: MySQL (3306) open to 0.0.0.0/0
+    category: planted
+    area: network
+    resource: {type: "AWS::EC2::SecurityGroup", name: "cloudlab-open-db"}
+    detected_by: [ec2_sg_db_ports_open]
+    severity: high
+    planted_in: terraform/vulnerable/network.tf
+    iac: {resource: aws_vpc_security_group_ingress_rule.mysql_world, checkov: []}
+    notes: Not attached to anything.
+
+  - id: GT-09
+    title: Instance allows IMDSv1 (http_tokens = optional)
+    category: planted
+    area: ec2
+    resource: {type: "AWS::EC2::Instance", name: "cloudlab-legacy-app"}
+    detected_by: [ec2_imdsv2_required]
+    severity: high
+    cis: ["5.6"]
+    planted_in: terraform/vulnerable/compute.tf
+    iac: {resource: aws_instance.legacy, checkov: [CKV_AWS_79]}
+
+  - id: GT-10
+    title: Unencrypted EBS root volume
+    category: planted
+    area: ec2
+    resource: {type: "AWS::EC2::Volume", name: "cloudlab-legacy-app-root"}
+    detected_by: [ebs_volume_encrypted]
+    severity: medium
+    cis: ["2.2.1"]
+    planted_in: terraform/vulnerable/compute.tf
+    iac: {resource: aws_instance.legacy, checkov: [CKV_AWS_8]}
+
+  - id: GT-11
+    title: EBS snapshot shared publicly (createVolumePermission = all)
+    category: planted
+    area: ec2
+    resource: {type: "AWS::EC2::Snapshot", name: "cloudlab-public-snapshot"}
+    detected_by: [ebs_snapshot_public]
+    severity: critical
+    planted_in: scripts/plant.py
+    notes: >-
+      Made public by `scripts/plant.py plant` (Terraform cannot share with "all").
+      The snapshot is of an empty 1 GiB volume. The check is EXERCISE #1, so this
+      issue counts as missed (not evaluated) until you implement it.
+
+  - id: GT-12
+    title: VPC without flow logs
+    category: planted
+    area: network
+    resource: {type: "AWS::EC2::VPC", name: "cloudlab-vpc"}
+    detected_by: [vpc_flow_logs_enabled]
+    severity: medium
+    cis: ["3.7"]
+    planted_in: terraform/vulnerable/network.tf
+    iac: {resource: aws_vpc.lab, checkov: [CKV2_AWS_11]}
+
+  # -------------------------------------------------------------------- IAM
+  - id: GT-13
+    title: IAM user with console password and no MFA
+    category: planted
+    area: iam
+    resource: {type: "AWS::IAM::User", name: "cloudlab-console-user"}
+    detected_by: [iam_console_user_mfa]
+    severity: high
+    cis: ["1.10"]
+    planted_in: scripts/plant.py
+    notes: The password is random, never stored or shown; the user has no permissions.
+
+  - id: GT-14
+    title: Policy attached directly to a user instead of a group
+    category: planted
+    area: iam
+    resource: {type: "AWS::IAM::User", name: "cloudlab-ci-deployer"}
+    detected_by: [iam_user_direct_policies]
+    severity: low
+    cis: ["1.15"]
+    planted_in: terraform/vulnerable/iam.tf
+    iac: {resource: aws_iam_user_policy_attachment.deployer, checkov: [CKV_AWS_40]}
+
+  - id: GT-15
+    title: Customer managed policy grants full "*:*" admin
+    category: planted
+    area: iam
+    resource: {type: "AWS::IAM::ManagedPolicy", name: "cloudlab-full-admin"}
+    detected_by: [iam_full_admin_policy]
+    severity: high
+    cis: ["1.16"]
+    planted_in: terraform/vulnerable/iam.tf
+    iac: {resource: aws_iam_policy.full_admin, checkov: [CKV_AWS_62, CKV_AWS_63]}
+
+  - id: GT-16
+    title: Inline user policy grants full "*:*" admin
+    category: planted
+    area: iam
+    resource: {type: "AWS::IAM::User", name: "cloudlab-legacy-admin"}
+    detected_by: [iam_inline_admin_policy]
+    severity: high
+    cis: ["1.16"]
+    planted_in: terraform/vulnerable/iam.tf
+    iac: {resource: aws_iam_user_policy.legacy_admin, checkov: [CKV_AWS_62, CKV_AWS_63]}
+
+  - id: GT-17
+    title: Role trust policy allows any AWS principal (Principal AWS "*")
+    category: planted
+    area: iam
+    resource: {type: "AWS::IAM::Role", name: "cloudlab-partner-access"}
+    detected_by: [iam_role_trust_wildcard]
+    severity: critical
+    planted_in: terraform/vulnerable/iam.tf
+    iac: {resource: aws_iam_role.wildcard_trust, checkov: [CKV_AWS_60]}
+    notes: The role's only policy is an explicit deny-all.
+
+  - id: GT-18
+    title: Privilege escalation via iam:PassRole + lambda:CreateFunction
+    category: planted
+    area: iam
+    resource: {type: "AWS::IAM::User", name: "cloudlab-ci-deployer"}
+    detected_by: [iam_privesc_passrole_lambda]
+    severity: high
+    planted_in: terraform/vulnerable/iam.tf
+    iac: {resource: aws_iam_policy.deployer, checkov: [CKV_AWS_286]}
+
+  # ----------------------------------------------------------------- Lambda
+  - id: GT-19
+    title: Lambda function runs with an administrator role
+    category: planted
+    area: lambda
+    resource: {type: "AWS::Lambda::Function", name: "cloudlab-legacy-fn"}
+    detected_by: [lambda_admin_role]
+    severity: high
+    planted_in: terraform/vulnerable/lambda.tf
+    iac: {resource: aws_iam_role_policy_attachment.lambda_admin, checkov: [CKV_AWS_274]}
+
+  - id: GT-20
+    title: Secret-looking literal in a Lambda environment variable
+    category: planted
+    area: lambda
+    resource: {type: "AWS::Lambda::Function", name: "cloudlab-legacy-fn"}
+    detected_by: [lambda_env_secrets]
+    severity: high
+    planted_in: terraform/vulnerable/lambda.tf
+    iac: {resource: aws_lambda_function.legacy, checkov: [CKV_AWS_45]}
+    notes: The value is a dummy string.
+
+  # ---------------------------------------------------------------- logging
+  - id: GT-22
+    title: CloudTrail trail is single-region
+    category: planted
+    area: logging
+    resource: {type: "AWS::::Account", name: "cloudtrail"}
+    detected_by: [cloudtrail_multiregion]
+    severity: high
+    cis: ["3.1"]
+    planted_in: terraform/vulnerable/logging.tf
+    iac: {resource: aws_cloudtrail.lab, checkov: [CKV_AWS_67]}
+
+  - id: GT-23
+    title: CloudTrail log file validation disabled
+    category: planted
+    area: logging
+    resource: {type: "AWS::CloudTrail::Trail", name: "cloudlab-trail"}
+    detected_by: [cloudtrail_log_validation]
+    severity: medium
+    cis: ["3.2"]
+    planted_in: terraform/vulnerable/logging.tf
+    iac: {resource: aws_cloudtrail.lab, checkov: [CKV_AWS_36]}
+
+  - id: GT-24
+    title: CloudTrail S3 bucket has no server access logging
+    category: planted
+    area: logging
+    resource: {type: "AWS::S3::Bucket", name: "cloudlab-cloudtrail-{account_id}"}
+    detected_by: [cloudtrail_bucket_access_logging]
+    severity: low
+    cis: ["3.4"]
+    planted_in: terraform/vulnerable/storage.tf
+    iac: {resource: aws_s3_bucket.trail, checkov: [CKV_AWS_18]}
+
+  # ---------------------------------------------------------- accepted risk
+  - id: GT-30
+    title: CloudTrail logs not encrypted with a KMS key
+    category: accepted-risk
+    area: logging
+    resource: {type: "AWS::CloudTrail::Trail", name: "cloudlab-trail"}
+    detected_by: [cloudtrail_kms_encryption]
+    severity: medium
+    cis: ["3.5"]
+    planted_in: terraform/vulnerable/logging.tf
+    iac: {resource: aws_cloudtrail.lab, checkov: [CKV_AWS_35]}
+    notes: A customer managed KMS key costs $1/month. terraform/secure shows the fix.
+
+  - id: GT-31
+    title: AWS Config recorder not enabled
+    category: accepted-risk
+    area: logging
+    resource: {type: "AWS::::Account", name: "config-recorder/*"}
+    detected_by: [config_recorder_enabled]
+    severity: medium
+    cis: ["3.3"]
+    notes: The Config recorder bills per configuration item; the lab avoids it on purpose.
+
+  # ------------------------------------------------------------- incidental
+  - id: GT-40
+    title: Lab buckets have no server access logging
+    category: incidental
+    area: s3
+    resource: {type: "AWS::S3::Bucket", name: "cloudlab-*-{account_id}"}
+    detected_by: [s3_bucket_access_logging]
+    severity: medium
+    iac: {resource: aws_s3_bucket.public, checkov: [CKV_AWS_18]}
+    notes: Logging needs a separate log bucket; terraform/secure shows it.
+
+  - id: GT-41
+    title: Public and ACL buckets have versioning off
+    category: incidental
+    area: s3
+    resource: {type: "AWS::S3::Bucket", name: "cloudlab-[pa]*-{account_id}"}
+    detected_by: [s3_bucket_versioning]
+    severity: low
+    iac: {resource: aws_s3_bucket.public, checkov: [CKV_AWS_21]}
+
+  - id: GT-42
+    title: ACL bucket accepts plain-HTTP requests
+    category: incidental
+    area: s3
+    resource: {type: "AWS::S3::Bucket", name: "cloudlab-acl-{account_id}"}
+    detected_by: [s3_bucket_tls_only]
+    severity: medium
+    cis: ["2.1.1"]
+
+  - id: GT-43
+    title: Inline policy on a user (the admin inline policy of GT-16)
+    category: incidental
+    area: iam
+    resource: {type: "AWS::IAM::User", name: "cloudlab-legacy-admin"}
+    detected_by: [iam_user_direct_policies]
+    severity: low
+    cis: ["1.15"]
+    iac: {resource: aws_iam_user_policy.legacy_admin, checkov: [CKV_AWS_40]}
+
+  - id: GT-44
+    title: AWS managed AdministratorAccess policy is attached
+    category: incidental
+    area: iam
+    resource: {type: "AWS::IAM::ManagedPolicy", name: "AdministratorAccess"}
+    detected_by: [iam_full_admin_policy]
+    severity: high
+    cis: ["1.16"]
+    iac: {resource: aws_iam_role_policy_attachment.lambda_admin, checkov: [CKV_AWS_274]}
+    notes: >-
+      Attached to cloudlab-lambda-admin (GT-19) and, if you followed the setup guide, to
+      your own Admins group. CIS 1.16 counts AWS managed policies too.
+
+  - id: GT-45
+    title: Unencrypted volume behind the public snapshot (public snapshots cannot be encrypted)
+    category: incidental
+    area: ec2
+    resource: {type: "AWS::EC2::Volume", name: "cloudlab-snapshot-source"}
+    detected_by: [ebs_volume_encrypted]
+    severity: medium
+    iac: {resource: aws_ebs_volume.snapshot_source, checkov: [CKV_AWS_3]}
+
+# Resources that are configured correctly. Any FAIL from a listed check is a false positive.
+negatives:
+  - id: NEG-01
+    title: Demo bucket is private; its Principal "*" statement is pinned to a VPC endpoint
+    resource: {type: "AWS::S3::Bucket", name: "cloudlab-demo-{account_id}"}
+    must_pass: [s3_bucket_policy_public, s3_bucket_public_access_block, s3_bucket_tls_only, s3_bucket_versioning, s3_object_public_acl]
+
+  - id: NEG-02
+    title: CloudTrail bucket is private, TLS-only and versioned
+    resource: {type: "AWS::S3::Bucket", name: "cloudlab-cloudtrail-{account_id}"}
+    must_pass: [s3_bucket_policy_public, s3_bucket_public_access_block, s3_bucket_tls_only, s3_bucket_versioning, s3_object_public_acl]
+
+  - id: NEG-03
+    title: Root user has MFA and no access keys (after docs/setup/account-setup.md)
+    resource: {type: "AWS::IAM::User", name: "root"}
+    must_pass: [iam_root_mfa, iam_root_access_keys]
+
+  - id: NEG-04
+    title: Lab VPC's default security group has no rules
+    resource: {type: "AWS::EC2::SecurityGroup", name: "default (cloudlab-vpc)"}
+    must_pass: [vpc_default_sg_restricts_all]
+
+  - id: NEG-05
+    title: HTTPS allowed from inside the VPC only
+    resource: {type: "AWS::EC2::SecurityGroup", name: "cloudlab-private-app"}
+    must_pass: [ec2_sg_admin_ports_open, ec2_sg_db_ports_open]
+
+  - id: NEG-06
+    title: User with lambda:CreateFunction but PassRole limited to EC2, via a group
+    resource: {type: "AWS::IAM::User", name: "cloudlab-ops-user"}
+    must_pass: [iam_privesc_passrole_lambda, iam_user_direct_policies, iam_inline_admin_policy, iam_console_user_mfa]
+
+  - id: NEG-07
+    title: Demo instance requires IMDSv2
+    resource: {type: "AWS::EC2::Instance", name: "cloudlab-demo-instance"}
+    must_pass: [ec2_imdsv2_required]
+
+  - id: NEG-08
+    title: Demo instance root volume is encrypted
+    resource: {type: "AWS::EC2::Volume", name: "cloudlab-demo-instance-root"}
+    must_pass: [ebs_volume_encrypted]
+
+  - id: NEG-09
+    title: Remediation Lambda has a scoped role and only an ARN in its environment
+    resource: {type: "AWS::Lambda::Function", name: "cloudlab-remediator"}
+    must_pass: [lambda_admin_role, lambda_env_secrets]
+
+  - id: NEG-10
+    title: Scanner, remediation and Lambda roles name specific principals
+    resource: {type: "AWS::IAM::Role", name: "cloudlab-[rs]*"}
+    must_pass: [iam_role_trust_wildcard, iam_privesc_passrole_lambda]
+
+  - id: NEG-11
+    title: Demo user starts with no policies and no console access
+    resource: {type: "AWS::IAM::User", name: "cloudlab-demo-user"}
+    must_pass: [iam_user_direct_policies, iam_console_user_mfa, iam_inline_admin_policy]
