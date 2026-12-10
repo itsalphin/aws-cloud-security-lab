@@ -12,7 +12,7 @@ license = "MIT"
 dependencies = [
   "boto3[crt]>=1.41",  # [crt] lets boto3 use "aws login" sessions (login provider added in botocore 1.41)
   "PyYAML>=6.0",
-  "Jinja2>=3.1",
+  "Jinja2>=3.1.6",
   "rich>=13.7",
 ]
 
