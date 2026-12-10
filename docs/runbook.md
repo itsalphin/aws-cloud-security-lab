@@ -66,8 +66,12 @@ make prowler
 ```
 
 Runs Prowler 5.54.0 with the same read-only role (Docker or local install) and writes
-`reports/prowler-compare.{md,json}`. Read the "Prowler-only candidates": each is either a
-gap in our scanner (worth a new check) or something outside the lab.
+`reports/prowler-compare.{md,json}`. Read the "Prowler-only candidates" (Prowler FAILs on lab resources that match no
+answer-key issue). Each is a gap in our scanner (worth a new check), hardening beyond the
+lab's scope, another angle on a planted issue, or a Prowler false positive; results §7 has
+the 2026-12-10 split. The comparison spots lab resources by "cloudlab" in Prowler's name or
+ARN, so FAILs on resources Prowler names only by ID (instances, volumes, security groups)
+are not in the list.
 
 ## 3. Fix automatically: remediation
 
@@ -121,8 +125,9 @@ Shows a dry run of every auto-fixable finding (through the `cloudlab-remediation
 `lab=true` resources only), asks before applying, then rescans into
 `reports/scan-after.*`. `--ignore-exceptions` is set here on purpose: exception tags stop
 the *automatic* remediator from fighting Terraform; a person running `harden` has decided
-to fix the planted issues. Findings without an automatic fix (IAM design, Lambda role,
-trail settings, encryption) stay open and are listed in the after-scan; that is expected.
+to fix the planted issues. Findings without an automatic fix (account-wide settings, IAM
+design, logging, encryption and network checks) stay open and are listed in the after-scan,
+and so does IMDSv1 until you write exercise #2; that is expected.
 
 Do not `terraform apply` the vulnerable stack after this unless you want the plants back.
 
@@ -157,7 +162,8 @@ time.
 | `Error: AWS account ID not allowed` | profile points at another account | check `aws sts get-caller-identity --profile cloudlab-admin`; fix `expected_account_id` |
 | `AccessDenied` assuming `cloudlab-scanner` | MFA context missing | [account-setup.md](setup/account-setup.md), step 5 |
 | Scan shows `ERROR` findings | the scanner role cannot read something | the finding's message has the API error; the score marks affected issues "not evaluated", not "missed" |
-| `make attack` says `not-reverted` | remediator in dry-run, not deployed, or the event is still on its way | `make enforce`; check the Lambda's log group `/aws/lambda/cloudlab-remediator` |
+| `make attack` says `not-reverted` | remediator in dry-run, not deployed, the event is still on its way, or the rule does not list the event name CloudTrail actually records | `make enforce`; check the Lambda's log group `/aws/lambda/cloudlab-remediator`. If no record for the call shows up there, look up the call in CloudTrail → Event history and compare its event name with `terraform/remediation/event-pattern.json` (that is how the S3 Block Public Access bug was found, see [results](results.md) §7) |
+| s3-public reverts, but the anonymous read stays allowed for minutes | S3 can keep allowing anonymous reads for minutes after the fix. Seen on 2026-12-10 with the attack script's anonymous client (HEAD requests from one boto3 client); a fresh `curl` GET in a separate test was denied at 9.5 s. The cause is not known | expected; `exposed_seconds` in the attack record measures it, see [results](results.md) §7 |
 | Remediator log says `skipped: out of scope` | resource not tagged `lab=true` | expected for anything outside the lab |
 | Remediator log says `scope-unverified` | Lambda could not read tags | check the Lambda role; it fails safe and does nothing |
 | `terraform destroy` fails on a bucket | objects were added outside Terraform | buckets have `force_destroy = true`; re-run; if it persists, empty it in the console |

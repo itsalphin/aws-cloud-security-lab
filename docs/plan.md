@@ -2,7 +2,7 @@
 
 Written for evenings and weekends around college: about 8 to 10 hours a week, three or four
 sittings. Every AWS sitting ends with `make down` and [the teardown checklist](teardown-checklist.md).
-Each week ends with that phase's five interview questions ([interview prep](interview/questions.md)),
+Each week ends with that phase's interview questions ([interview prep](interview/questions.md)),
 answered out loud without notes.
 
 ## Week 1: Break it (the lab and the account)
@@ -39,7 +39,7 @@ answered out loud without notes.
 | 1 | Create a **public** GitHub repo. Before the first push: `pre-commit run --all-files`, `git status` shows no `tfvars`, state or `reports/`. Push, watch both workflows, open the Security tab | CI green, hardened SARIF in the Security tab, IaC coverage in the job summary |
 | 2 | Read [shift-left.md](shift-left.md). Re-run `make iac-coverage` and confirm the 16/23 (or explain the difference) | you can explain why IaC scanning missed what it missed |
 | 3 | Final AWS session for clean numbers: the whole [runbook](runbook.md) once, start to finish, then `make results`. Fill in cost from the Billing console | `docs/results.md` complete, every number dated |
-| 4 | Turn the drafts into finished pieces using only numbers from `docs/results.md`: [blog post](deliverables/blog-post.md), [2-minute video](deliverables/video-script.md), [resume bullets](deliverables/resume-bullets.md), [LinkedIn post](deliverables/linkedin-post.md). Do a mock interview with all 20 questions | published post, video, updated resume |
+| 4 | Turn the drafts into finished pieces using only numbers from `docs/results.md`: [blog post](deliverables/blog-post.md), [2-minute video](deliverables/video-script.md), [resume bullets](deliverables/resume-bullets.md), [LinkedIn post](deliverables/linkedin-post.md). Do a mock interview with all 21 questions | published post, video, updated resume |
 
 ## Definition of done
 

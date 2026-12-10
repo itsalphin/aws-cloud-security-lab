@@ -12,5 +12,6 @@
   "modify_imds_required": true,
   "put_bucket_policy_by_remediator": true,
   "put_bucket_policy_failed": false,
-  "run_instances": false
+  "run_instances": false,
+  "put_account_public_access_block": false
 }

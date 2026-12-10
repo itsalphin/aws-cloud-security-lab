@@ -18,7 +18,7 @@
     },
     "eventTime": "2026-12-10T10:00:00Z",
     "eventSource": "s3.amazonaws.com",
-    "eventName": "DeletePublicAccessBlock",
+    "eventName": "DeleteBucketPublicAccessBlock",
     "awsRegion": "us-east-1",
     "sourceIPAddress": "198.51.100.7",
     "userAgent": "Boto3/1.35.0 md/Botocore#1.35.0 cloudlab-simulate-attacks",

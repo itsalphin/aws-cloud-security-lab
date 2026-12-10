@@ -35,7 +35,7 @@ Each one in two or three lines: what, and why.
 
 ## Remediation
 
-20. **EventBridge matches on service and API name only; Python decides the rest.** "Is this rule world-open?" or "is this policy admin?" are hard to express and test in event patterns. In Python they are unit-tested against real-shaped CloudTrail events.
+20. **EventBridge matches on event source and CloudTrail event name only; Python decides the rest.** The event name is not always the API name ([results](results.md) §7). "Is this rule world-open?" or "is this policy admin?" are hard to express and test in event patterns. In Python they are unit-tested against real-shaped CloudTrail events.
 21. **Two scope gates.** IAM allows writes only to `cloudlab-*` buckets and to EC2/IAM resources with `aws:ResourceTag/lab=true`; the code reads the tag again. If the tags cannot be read, it does not act: touching something outside the lab is worse than a missed fix.
 22. **Exceptions fail closed.** An exception needs an expiry and a reason, and may last at most 30 days. An expired, malformed or too-long exception is ignored, the resource is fixed, and the email says why.
 23. **Dry-run first.** The Lambda deploys in dry-run and logs `would-remediate`. `make enforce` is a deliberate, separate step.
@@ -49,6 +49,6 @@ Each one in two or three lines: what, and why.
 28. **Hardened stacks must be clean; the vulnerable stack must fail.** CI asserts both. A green run on the vulnerable stack would mean the scanner broke, not that the code got safer.
 29. **Only the hardened SARIF goes to the Security tab.** Ninety-plus intentional alerts from the vulnerable stack would bury real ones; that report is kept as an artifact instead. Upload runs on public repos only, because code scanning on private repos needs a paid GitHub licence.
 30. **Every suppression is inline, with a reason, and audited.** `scripts/list_suppressions.py --check` fails CI if a reason is shorter than 20 characters or if anything in the vulnerable stack is suppressed.
-31. **Measure what IaC scanning catches.** `scripts/iac_coverage.py` joins Checkov's output with the `iac` field of each ground-truth issue. It shows which issues only runtime scanning can see: a database port open to the world, an object made public by its ACL, a secret in a Lambda environment variable, a PassRole privilege-escalation path.
+31. **Measure what IaC scanning catches.** `scripts/iac_coverage.py` joins Checkov's output with the `iac` field of each ground-truth issue. It shows which planted issues Checkov missed although they are in the Terraform: a database port open to the world, an object made public by its ACL, a secret-looking Lambda environment variable, a PassRole privilege-escalation path. The runtime scanner caught them.
 32. **moto for every test, so CI never needs credentials.** The end-to-end test rebuilds the whole lab in moto and runs every check against the answer key. It is a rehearsal, labelled as one, and never quoted as an AWS result.
 33. **Pinned versions.** Terraform 1.17.3, tflint 0.66.0, Checkov 3.4.14, Prowler 5.54.0, GitHub Actions pinned to commit SHAs, with Dependabot to move them on purpose rather than by accident.

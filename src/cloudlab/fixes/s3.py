@@ -17,7 +17,7 @@ PAB_ALL_ON = {
 
 
 def enable_bucket_public_access_block(s3: Any, bucket: str, *, dry_run: bool = False) -> FixResult:
-    action = "s3:PutPublicAccessBlock"
+    action = "s3:PutBucketPublicAccessBlock"
     try:
         current = s3.get_public_access_block(Bucket=bucket)["PublicAccessBlockConfiguration"]
     except Exception as exc:

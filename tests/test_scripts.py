@@ -63,6 +63,22 @@ def test_ttr_summary_uses_only_remediated_records():
     assert "not-implemented" in measure_ttr.to_markdown(measure_ttr.summarize(records, attacks))
 
 
+def test_ttr_summary_reports_exposure_only_where_measured():
+    attacks = [
+        {"scenario": "s3-public", "observed_seconds": 11.0, "exposed_seconds": 9.0},
+        {"scenario": "s3-public", "observed_seconds": 12.0, "exposed_seconds": None},
+        {"scenario": "sg-world", "observed_seconds": 4.0},
+    ]
+    summary = measure_ttr.summarize([], attacks)
+    rows = {r["scenario"]: r for r in summary["rows"]}
+    assert rows["s3-public"]["exposed_seconds"] == {"n": 1, "median": 9.0, "min": 9.0, "max": 9.0}
+    assert rows["s3-public"]["observed_seconds"]["n"] == 2
+    assert rows["sg-world"]["exposed_seconds"]["n"] == 0
+    table = collect_results.ttr(summary)
+    assert "| s3-public | 0 | - | - | 11.5 (n=2) | 9.0 (n=1) |" in table
+    assert "| sg-world | 0 | - | - | 4.0 (n=1) | - |" in table
+
+
 def test_iac_coverage_joins_on_resource_and_check():
     truth = {
         "issues": [

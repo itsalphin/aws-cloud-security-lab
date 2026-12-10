@@ -19,6 +19,8 @@ Safety
 Timing: `observed_seconds` runs from the moment the risky API call returned to the first
 poll that saw the safe state again (resolution = --interval). The Lambda's own audit
 records measure from CloudTrail's eventTime; scripts/measure_ttr.py joins both.
+For s3-public, `exposed_seconds` is when an unsigned (anonymous) request for the demo
+bucket's object was denied again, if it was ever allowed.
 """
 
 from __future__ import annotations
@@ -32,12 +34,15 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from _lab import REPORTS, error_code, iso, now, require_account, session, tf_outputs
+from botocore import UNSIGNED
+from botocore.config import Config
 from botocore.exceptions import ClientError
 
 ADMIN_ARN = "arn:aws:iam::aws:policy/AdministratorAccess"
 ALL_ON = dict.fromkeys(
     ("BlockPublicAcls", "IgnorePublicAcls", "BlockPublicPolicy", "RestrictPublicBuckets"), True
 )
+PUBLIC_SID = "SimulatedPublicRead"
 
 
 @dataclass
@@ -47,6 +52,7 @@ class Run:
     calls: list[dict[str, str]] = field(default_factory=list)
     outcome: str = "pending"  # reverted | not-reverted | prevented | error
     observed_seconds: float | None = None
+    exposed_seconds: float | None = None  # s3-public only: anonymous reads denied again
     detail: str = ""
     cleanup: str = "pending"
 
@@ -67,9 +73,21 @@ def _call(run: Run, name: str, fn: Callable[[], Any]) -> float:
     return t
 
 
+def _readable_by_anyone(anonymous, bucket: str, key: str) -> bool:
+    """True if an unsigned request (anyone on the internet) can read the object."""
+    try:
+        anonymous.head_object(Bucket=bucket, Key=key)
+    except ClientError:
+        return False
+    return True
+
+
 # ---------------------------------------------------------------- scenarios
 def s3_public(sess, demo, run: Run, timeout: float, interval: float) -> None:
     s3, bucket = sess.client("s3"), demo["bucket"]
+    anonymous = sess.client("s3", config=Config(signature_version=UNSIGNED))
+    objects = s3.list_objects_v2(Bucket=bucket, MaxKeys=1).get("Contents", [])
+    key = objects[0]["Key"] if objects else None
     try:
         original = s3.get_bucket_policy(Bucket=bucket)["Policy"]
     except ClientError as exc:
@@ -77,11 +95,11 @@ def s3_public(sess, demo, run: Run, timeout: float, interval: float) -> None:
             raise
         original = None  # cleanup then deletes the policy this scenario adds
     try:
-        _call(run, "DeletePublicAccessBlock", lambda: s3.delete_public_access_block(Bucket=bucket))
+        _call(run, "DeleteBucketPublicAccessBlock", lambda: s3.delete_public_access_block(Bucket=bucket))
         doc = json.loads(original) if original else {"Version": "2012-10-17", "Statement": []}
         doc["Statement"].append(
             {
-                "Sid": "SimulatedPublicRead",
+                "Sid": PUBLIC_SID,
                 "Effect": "Allow",
                 "Principal": "*",
                 "Action": "s3:GetObject",
@@ -96,18 +114,45 @@ def s3_public(sess, demo, run: Run, timeout: float, interval: float) -> None:
             run.outcome, run.detail = "prevented", f"PutBucketPolicy refused: {error_code(exc)}"
             return
 
+        # Not GetBucketPolicyStatus: on 2026-12-10 it kept answering IsPublic=true to the
+        # client that made the change until 124 s after the change, while a fresh anonymous
+        # request was already denied at 9.5 s (docs/results.md). Instead, read the policy
+        # document, the Block Public Access settings, and what an anonymous client gets.
+        safe_since: dict[str, float] = {}
+        ever_readable = False
+
         def safe() -> bool:
+            nonlocal ever_readable
             try:
-                public = s3.get_bucket_policy_status(Bucket=bucket)["PolicyStatus"]["IsPublic"]
+                policy = s3.get_bucket_policy(Bucket=bucket)["Policy"]
             except ClientError as exc:
-                public = error_code(exc) != "NoSuchBucketPolicy"
+                if error_code(exc) != "NoSuchBucketPolicy":
+                    raise
+                policy = ""
             try:
                 pab = s3.get_public_access_block(Bucket=bucket)["PublicAccessBlockConfiguration"]
             except ClientError:
                 pab = {}
-            return not public and all(pab.get(k) for k in ALL_ON)
+            readable = key is not None and _readable_by_anyone(anonymous, bucket, key)
+            ever_readable = ever_readable or readable
+            state = {
+                "policy statement gone": PUBLIC_SID not in policy,
+                "Block Public Access on": all(pab.get(k) for k in ALL_ON),
+                "anonymous read denied": not readable,
+            }
+            for name, ok in state.items():
+                if ok:
+                    safe_since.setdefault(name, time.monotonic())
+                else:
+                    safe_since.pop(name, None)
+            return all(state.values())
 
         _finish(run, t0, _wait(safe, timeout, interval))
+        if ever_readable and "anonymous read denied" in safe_since:
+            run.exposed_seconds = round(safe_since["anonymous read denied"] - t0, 1)
+        seen = ", ".join(f"{name} +{at - t0:.1f}s" for name, at in safe_since.items())
+        readable_note = "readable by anyone" if ever_readable else "never seen readable by anyone"
+        run.detail = f"{seen}; object {key or '(bucket empty)'} {readable_note}"
     finally:
         try:
             s3.put_public_access_block(Bucket=bucket, PublicAccessBlockConfiguration=ALL_ON)

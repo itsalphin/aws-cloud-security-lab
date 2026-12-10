@@ -2,12 +2,12 @@
 
 A personal AWS security lab in four parts:
 
-1. **Break it.** Terraform builds a deliberately misconfigured AWS environment with **25 planted issues**, each one labelled in an answer key ([`ground-truth.yaml`](ground-truth.yaml)).
+1. **Break it.** Terraform (plus a short script for two of them) builds a deliberately misconfigured AWS environment with **25 planted issues**, each one labelled in an answer key ([`ground-truth.yaml`](ground-truth.yaml)).
 2. **Catch it.** A Python scanner (33 checks, one per file, mapped to CIS AWS Foundations v3.0.0 where a control exists) scans the account through a read-only role and scores itself against the answer key: detection rate, false positives, posture score. Prowler runs on the same account as a benchmark.
-3. **Fix it automatically.** CloudTrail → EventBridge → Lambda reverts risky changes (public bucket policy, Block Public Access removed, SSH/RDP/DB open to the world, new access key, admin policy on a user, IMDSv1 re-enabled), only on resources tagged `lab=true`, with dry-run mode, expiring exceptions, an audit log and email alerts.
+3. **Fix it automatically.** CloudTrail → EventBridge → Lambda reverts risky changes (public bucket policy, Block Public Access removed, SSH/RDP/DB open to the world, new access key, admin policy on a user, and IMDSv1 re-enabled once you write exercise #2), only on resources tagged `lab=true`, with dry-run mode, expiring exceptions, an audit log and email alerts.
 4. **Stop it before deploy.** GitHub Actions runs `terraform fmt/validate`, tflint and Checkov. The hardened stacks must have zero findings; the vulnerable stack must fail, and the workflow reports which planted issues static analysis catches.
 
-> **Status, 2026-12-10.** Built and tested locally against [moto](https://github.com/getmoto/moto); **nothing has been deployed to AWS yet, so there are no AWS results yet.** [`docs/results.md`](docs/results.md) fills in from real runs (`make results`). One number is already measured, from static analysis: Checkov 3.4.14 flags **16 of the 23** planted issues that exist in Terraform (the other 2 of the 25 are planted by script after deploy).
+> **Status, 2026-12-10: first real AWS session done** (deploy, scan, attack, harden, tear down, on the Free plan). The scanner detected **24 of 25** planted issues with **0 false positives**; Prowler 5.54.0 (default checks, us-east-1 only) detected 20 of 25 on the same account. The remediator made **58 fixes**, with a median of **4.5 s** from the API call to the fix. Hardening raised the posture score from 16.3 to 46.3 out of 100. Out-of-pocket cost: ₹0. The live run also found a bug the test suite had missed (fixed), and showed that the attack script's anonymous client could still read a file for about 3 minutes after the fix. Every number, and what went wrong: [`docs/results.md`](docs/results.md). Static analysis: Checkov 3.4.14 flags **16 of the 23** planted issues that exist in Terraform (the other 2 of the 25 are planted by script after deploy).
 
 ## How it fits together
 
@@ -77,7 +77,7 @@ Every AWS-changing target prints what it creates and what it can cost, and Terra
 - A standalone account on the AWS Free plan, no Organizations or Control Tower (either one moves the account to the Paid plan). Root has MFA and no access keys; daily work is an IAM admin user with MFA.
 - No NAT gateways, Elastic IPs, Config recorder, public IPv4 addresses or anything bigger than a micro instance. Instances are stopped right after creation and have no public IP, in a subnet with no internet gateway, so nothing behind the world-open security groups can be reached from the internet.
 - Planted data is dummy text. The "secret" in the Lambda environment is the string `planted-dummy-value-not-real`. The console user's password is random and thrown away. No access key is ever created for a lab user except the one the attack simulation creates and deletes in the same run.
-- The remediator acts only on resources tagged `lab=true` (checked in IAM and again in code) and never on the account-wide settings.
+- The remediator acts only on resources tagged `lab=true` (checked in code; IAM also limits its writes, by that tag for EC2 and IAM and by the `cloudlab-` name prefix for S3 buckets) and never on the account-wide settings.
 - `terraform.tfvars` and state stay out of git (`.gitignore`, pre-commit hook).
 - `make down` at the end of every session. [`docs/teardown-checklist.md`](docs/teardown-checklist.md) is the manual double-check.
 - Numbers in the docs come from real runs, with the date and method. Anything not yet measured says so.
@@ -106,7 +106,7 @@ Every AWS-changing target prints what it creates and what it can cost, and Terra
 - How it works: [architecture](docs/architecture.md) · [design decisions](docs/design-decisions.md) · [scanner](docs/scanner.md) · [remediation](docs/remediation.md) · [shift-left CI](docs/shift-left.md)
 - Results: [results](docs/results.md)
 - Learning: [4-week plan](docs/plan.md) · [exercises](docs/exercises.md) · [interview prep](docs/interview/questions.md) · [templates for new checks](docs/templates/new-check.md)
-- Write-ups (drafts, numbers pending): [blog post](docs/deliverables/blog-post.md) · [video script](docs/deliverables/video-script.md) · [resume bullets](docs/deliverables/resume-bullets.md) · [LinkedIn post](docs/deliverables/linkedin-post.md)
+- Write-ups (drafts; numbers from the 2026-12-10 session): [blog post](docs/deliverables/blog-post.md) · [video script](docs/deliverables/video-script.md) · [resume bullets](docs/deliverables/resume-bullets.md) · [LinkedIn post](docs/deliverables/linkedin-post.md)
 
 ## Two pieces are yours to write
 

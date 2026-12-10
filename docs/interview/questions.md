@@ -1,4 +1,4 @@
-# Interview prep: 5 questions per phase
+# Interview prep: 5 questions per phase (6 in phase 3)
 
 Answer out loud, in your own words, in about a minute each. The answers below are what a
 strong answer covers, not a script. Where a number belongs, use the one in
@@ -67,8 +67,11 @@ Two ways. Negative controls: resources deliberately built secure, each listing t
 it must pass; any FAIL there is a false positive. And triage: any FAIL that matches neither
 the answer key nor a negative control is "unlabelled", and the report marks itself not
 final until a person classifies it with a reason in `benchmarks/triage.yaml`. Precision is
-true positives over true plus false positives. [Fill from results.md: precision and the
-false positives you found.]
+true positives over true plus false positives. On the real account (2026-12-10): precision
+1.0, with 0 false positives across the 11 negative controls and 0 from triage. Three findings
+were unlabelled, and all three were real but not part of the lab: the default VPC has no flow
+logs, its default security group allows traffic from itself, and the IAM console had attached
+a policy directly to my admin user.
 
 **3. What happens when the scanner gets AccessDenied?**
 The finding is ERROR, never PASS, and the posture score excludes errored checks and lists
@@ -93,15 +96,25 @@ Same account, same region, same read-only role, run back to back, with a pinned 
 that test the same thing, validated against Prowler's own list of 687 AWS check IDs. Checks
 that only catch a precondition are shown as "related" and not counted. Prowler findings on
 lab resources outside the answer key are listed as candidates, which is how you find gaps in
-your own scanner. [Fill: our detection vs Prowler's, from results.md.]
+your own scanner. Result (2026-12-10): cloudlab 24/25 planted issues, Prowler 20/25 (32/33
+vs 28/33 over all labelled issues). Prowler found the public snapshot, which my scanner skips
+until exercise #1 is written. Three of its five misses depend on settings: its object-ACL
+check is off by default, its port checks skip unattached security groups, and I ran it on
+us-east-1 only. The other two are real gaps: its admin-role check skips service roles, and no
+check covers a trust policy with `Principal: {"AWS": "*"}`. It also flagged one negative
+control (NEG-06) as a privilege escalation, although that policy's PassRole only works for
+EC2. I sorted the 63 other FAILs the comparison lists, on resources named "cloudlab": 49
+hardening beyond the lab's scope, 13 other angles on planted issues, and that false positive.
+At least 19 more are on lab resources Prowler names only by ID; the comparison does not count
+those, and I have not sorted them.
 
 ---
 
 ## Phase 3: Fix it automatically (the remediator)
 
 **1. Walk me through the auto-remediation flow, and why not AWS Config rules?**
-An API call is recorded by CloudTrail, EventBridge matches it by service and API name, and
-invokes the Lambda asynchronously. The Lambda routes the event to a fix, checks scope and
+An API call is recorded by CloudTrail, EventBridge matches it by event source and CloudTrail
+event name (not always the API name: see question 6), and invokes the Lambda asynchronously. The Lambda routes the event to a fix, checks scope and
 exceptions by reading the resource's tags, applies an idempotent fix (or logs what it would
 do in dry-run), writes an audit record and emails on anything noteworthy. Config rules with
 SSM remediation are the managed alternative, but the Config recorder is billed per
@@ -127,17 +140,34 @@ override them, but never the scope check.
 Each audit record carries CloudTrail's `eventTime`, when the Lambda received the event, and
 when the fix finished. TTR is finished minus `eventTime`; delivery is received minus
 `eventTime`; and the attack script independently records how long until the resource read
-back as safe. [Fill: median TTR per scenario, and how much of it was delivery, from
-results.md.] `eventTime` has one-second resolution, so small numbers carry up to a second
+back as safe. On 2026-12-10, over 58 fixes, the median TTR was 4.5 s, and delivery alone had
+a median of 3.7 s, so delivery dominates. Per fix: public bucket policy 8.6 s, Block Public
+Access 8.2 s, world-open security group rule 4.3 s, new access key 2.8 s, admin policy
+attached 2.7 s. S3 events were the slowest to arrive (8.2 s median delivery for the policy
+fix). `eventTime` has one-second resolution, so small numbers carry up to a second
 of rounding.
 
 **5. How would an attacker get around it?**
 Use an API it does not watch (`PutBucketAcl`, `ModifySnapshotAttribute`,
 `UpdateAssumeRolePolicy`); act within the delivery window, for example download the data
-before the policy is reverted; keep using credentials already obtained (deactivating a key
+before the policy is reverted (and for S3 that window outlasts the revert: on 2026-12-10 the
+statement was gone about 9 s after the change, but the attack script's anonymous client could
+still read the object for about 190 s); keep using credentials already obtained (deactivating a key
 does not revoke sessions made with it); or work in another region. It is a detective
 control with fast correction, not a preventive one. Preventive layers would be account-level
 Block Public Access, SCPs in an organization, and permission boundaries.
+
+**6. What went wrong the first time you ran it for real?**
+Two things, both in [results.md](../results.md) §7. First, the rule never fired for Block
+Public Access. It listened for `DeletePublicAccessBlock`, the S3 API operation, but CloudTrail
+records that call as `DeleteBucketPublicAccessBlock`. 274 tests passed (plus the 4 expected exercise
+failures), because I had written the sample events by hand with the same wrong name. CloudTrail's event history had 0
+events under the old names, which made the cause clear. I fixed the rule and router, took the
+Block Public Access event names from real records, and added a test that every event name in the rule has a
+route. Second, "fixed" was not "private": the remediator fixed the bucket in about 9 s, but
+the attack script's anonymous client could still read the object for about 190 s. A fresh
+`curl` request in a separate test was refused at 9.5 s, and I have not found out why the two
+differ.
 
 ---
 
@@ -148,7 +178,7 @@ Measured on this lab with Checkov 3.4.14: 16 of the 23 planted issues that exist
 Terraform. It missed account-level Block Public Access, a public object ACL, MySQL open to
 the world, a secret-looking Lambda variable, a missing TLS-only bucket policy, and two IAM
 issues for instructive reasons: the AdministratorAccess ARN was built from
-`data.aws_partition`, which a static scanner cannot resolve, and the PassRole escalation was
+`data.aws_partition`, which Checkov cannot resolve before plan, and the PassRole escalation was
 scoped to `role/cloudlab-*` instead of `"*"`. I confirmed both reasons with a scratch test.
 Conclusion: shift-left catches a lot early, but you still need runtime scanning.
 
@@ -169,8 +199,12 @@ stacks must have zero findings and their SARIF goes to the Security tab.
 moto mocks the AWS APIs, so every check, fix and the Lambda handler are tested against
 realistic responses, including an end-to-end rehearsal that rebuilds the whole lab and
 scores it against the answer key. The Lambda package is built and imported in an isolated
-interpreter to catch packaging mistakes. If CI needed real AWS, I would use GitHub's OIDC
-federation to assume a narrowly scoped role, with no stored keys.
+interpreter to catch packaging mistakes. The limit showed up in the first live run: I had
+written the sample CloudTrail events by hand with the same wrong event name as the rule, so
+274 tests passed while the remediator never saw Block Public Access being removed. Now the
+Block Public Access event names come from real records, and a live session is part of testing. If CI needed real
+AWS, I would use GitHub's OIDC federation to assume a narrowly scoped role, with no stored
+keys.
 
 **5. How do you keep the toolchain itself trustworthy?**
 Pinned versions for Terraform, tflint, Checkov and Prowler; GitHub Actions pinned to commit

@@ -71,6 +71,11 @@ def summarize(records: list[dict[str, Any]], attacks: list[dict[str, Any]]) -> d
             for a in attacks
             if a.get("scenario") == scenario and a.get("observed_seconds") is not None
         ]
+        exposed = [  # s3-public only: until anonymous reads were denied again
+            a["exposed_seconds"]
+            for a in attacks
+            if a.get("scenario") == scenario and a.get("exposed_seconds") is not None
+        ]
 
         def stats(values: list[float]) -> dict[str, float | int | None]:
             if not values:
@@ -93,23 +98,27 @@ def summarize(records: list[dict[str, Any]], attacks: list[dict[str, Any]]) -> d
                     [r["delivery_seconds"] for r in fixed if r.get("delivery_seconds") is not None]
                 ),
                 "observed_seconds": stats(observed),
+                "exposed_seconds": stats(exposed),
             }
         )
     return {"schema": "cloudlab.ttr/v1", "generated_at": now().isoformat(), "rows": rows}
 
 
 def to_markdown(summary: dict[str, Any]) -> str:
-    def cell(s: dict[str, Any]) -> str:
-        return "-" if not s["n"] else f"{s['median']} (min {s['min']}, max {s['max']}, n={s['n']})"
+    def cell(s: dict[str, Any] | None) -> str:
+        if not s or not s["n"]:
+            return "-"
+        return f"{s['median']} (min {s['min']}, max {s['max']}, n={s['n']})"
 
     lines = [
-        "| Scenario | Event | Remediator outcomes | TTR s, median (eventTime -> fixed) | Delivery s | Observed s (client) |",
-        "|---|---|---|---|---|---|",
+        "| Scenario | Event | Remediator outcomes | TTR s, median (eventTime -> fixed) | Delivery s "
+        "| Observed s (client) | Exposed s (anonymous read allowed) |",
+        "|---|---|---|---|---|---|---|",
     ]
     for r in summary["rows"]:
         lines.append(
             f"| {r['scenario']} | {r['event']} | {', '.join(r['outcomes']) or '-'} | {cell(r['ttr_seconds'])} "
-            f"| {cell(r['delivery_seconds'])} | {cell(r['observed_seconds'])} |"
+            f"| {cell(r['delivery_seconds'])} | {cell(r['observed_seconds'])} | {cell(r.get('exposed_seconds'))} |"
         )
     return "\n".join(lines) + "\n"
 

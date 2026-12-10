@@ -15,3 +15,11 @@
   resource: "default (default-vpc)"
   verdict: true_positive
   reason: AWS creates the default VPC's default security group with allow-all-from-self rules.
+
+- check: iam_user_direct_policies
+  resource: "lab-admin"
+  verdict: true_positive
+  reason: >-
+    The IAM console attaches IAMUserChangePassword directly to a new user who must reset the
+    password at first sign-in (seen on the first real session, 2026-12-10). Real, but it is
+    your admin user, not the lab; detach it once the password is changed (Admins already allows it).

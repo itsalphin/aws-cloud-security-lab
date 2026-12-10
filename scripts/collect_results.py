@@ -100,7 +100,7 @@ def prowler(cmp: dict | None) -> str:
             f"Both: {both}. Only cloudlab: {', '.join(only_us) or 'none'}. "
             f"Only Prowler: {', '.join(only_them) or 'none'}. "
             f"No equivalent Prowler check: {', '.join(unmapped) or 'none'}. "
-            f"Prowler FAILs on lab resources outside ground truth: "
+            f'Prowler FAILs outside ground truth on resources with "cloudlab" in their name or ARN: '
             f"{cmp['summary']['prowler_fails_on_lab_resources_not_in_ground_truth']}.",
         ]
     )
@@ -110,18 +110,25 @@ def ttr(data: dict | None) -> str:
     if not data:
         return NOT_YET
     lines = [
-        "| Scenario | n | TTR median s (eventTime -> fixed) | min-max | Observed median s (client) |",
-        "|---|---|---|---|---|",
+        "| Scenario | n | TTR median s (eventTime -> fixed) | min-max | Observed median s (client) "
+        "| Exposed median s (anonymous read allowed) |",
+        "|---|---|---|---|---|---|",
     ]
+
+    def median_n(s: dict | None) -> str:
+        return f"{s['median']} (n={s['n']})" if s and s["n"] else "-"
+
     for r in data["rows"]:
         t, o = r["ttr_seconds"], r["observed_seconds"]
         if not t["n"] and not o["n"]:
             lines.append(
-                f"| {r['scenario']} | 0 | not measured / not remediated ({', '.join(r['outcomes']) or 'no records'}) | | |"
+                f"| {r['scenario']} | 0 | not measured / not remediated ({', '.join(r['outcomes']) or 'no records'}) | | | |"
             )
             continue
+        ttr_median, ttr_range = (t["median"], f"{t['min']}-{t['max']}") if t["n"] else ("-", "-")
         lines.append(
-            f"| {r['scenario']} | {t['n']} | {t['median']} | {t['min']}-{t['max']} | {o['median']} |"
+            f"| {r['scenario']} | {t['n']} | {ttr_median} | {ttr_range} | {median_n(o)} "
+            f"| {median_n(r.get('exposed_seconds'))} |"
         )
     return "\n".join(lines)
 

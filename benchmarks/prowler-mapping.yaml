@@ -15,7 +15,10 @@ GT-02: {checks: [iam_password_policy_minimum_length_14, iam_password_policy_reus
 GT-03: {checks: [ec2_ebs_default_encryption], resource: "*"}
 GT-04: {checks: [s3_bucket_public_access]}
 GT-05: {checks: [s3_bucket_level_public_access_block]}
-GT-06: {checks: [], related: [s3_bucket_acl_prohibited, s3_bucket_public_access]}
+# s3_bucket_object_public is off by default in Prowler's config.yaml
+# (s3_bucket_object_public_enabled: False) and samples a few objects per bucket;
+# scripts/run_prowler.sh keeps the default, so it reports nothing for GT-06.
+GT-06: {checks: [s3_bucket_object_public], related: [s3_bucket_acl_prohibited, s3_bucket_public_access]}
 GT-07:
   checks:
     - ec2_securitygroup_allow_ingress_from_internet_to_tcp_port_22

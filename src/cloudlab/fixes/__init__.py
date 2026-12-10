@@ -16,7 +16,7 @@ from typing import Any
 @dataclass(frozen=True, slots=True)
 class FixResult:
     changed: bool  # True if something was (or, in dry-run, would be) changed
-    action: str  # API call(s) used, e.g. "s3:PutPublicAccessBlock"
+    action: str  # IAM action(s) used, e.g. "s3:PutBucketPublicAccessBlock"
     resource: str
     detail: str = ""
     dry_run: bool = False

@@ -139,9 +139,33 @@ def test_imds_route_accepts_flat_request_shape():
 
 
 def test_account_level_public_access_block_is_out_of_scope():
+    # CloudTrail records the account-level setting as PutAccountPublicAccessBlock. The rule
+    # does not match it (pattern-cases.json), and the router has no route for it either.
+    routing = route("put_account_public_access_block")
+    assert routing.actions == []
+    assert "no route" in (routing.skip_reason or "")
+
+
+def test_bucket_public_access_block_event_without_a_bucket_is_skipped():
     routing = route("delete_public_access_block", requestParameters={"publicAccessBlock": ""})
     assert routing.actions == []
-    assert "account-level" in (routing.skip_reason or "")
+    assert "without a bucket name" in (routing.skip_reason or "")
+
+
+def test_every_event_name_in_the_rule_has_a_route():
+    """A name changed in event-pattern.json but not in routes.py fails here.
+
+    It cannot catch a name that is wrong in both places: the first real run found that the
+    rule and the router both used DeletePublicAccessBlock, which CloudTrail does not record
+    for that call. Only a live run catches that (`make attack`).
+    """
+    detail = json.loads(PATTERN.read_text())["detail"]
+    for name in detail["eventName"]:
+        reasons = [
+            routes.route({"eventSource": source, "eventName": name}, ENFORCE).skip_reason or ""
+            for source in detail["eventSource"]
+        ]
+        assert any("no route" not in reason for reason in reasons), name
 
 
 def test_create_access_key_for_self_uses_caller_name():

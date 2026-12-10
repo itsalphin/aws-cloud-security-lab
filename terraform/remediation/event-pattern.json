@@ -5,8 +5,8 @@
     "eventSource": ["s3.amazonaws.com", "ec2.amazonaws.com", "iam.amazonaws.com"],
     "eventName": [
       "PutBucketPolicy",
-      "DeletePublicAccessBlock",
-      "PutPublicAccessBlock",
+      "DeleteBucketPublicAccessBlock",
+      "PutBucketPublicAccessBlock",
       "AuthorizeSecurityGroupIngress",
       "CreateAccessKey",
       "AttachUserPolicy",

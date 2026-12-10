@@ -153,8 +153,9 @@ Definitions used by `cloudlab-scan score`:
 `compare-prowler` scores its OCSF output against the same answer key using
 `benchmarks/prowler-mapping.yaml`, written before the run, which says which Prowler checks
 mean the same as each issue. Rules are in [benchmarks/README.md](../benchmarks/README.md).
-Prowler findings on lab resources that the answer key does not list are reported as
-"Prowler-only candidates": possible gaps in our checks.
+Prowler findings that the answer key does not list, on resources with "cloudlab" in Prowler's
+name or ARN, are reported as "Prowler-only candidates": possible gaps in our checks. Lab
+resources Prowler names only by ID are not in the list.
 
 ## Tests
 

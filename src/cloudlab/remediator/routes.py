@@ -77,14 +77,18 @@ def route(detail: dict[str, Any], settings: Settings) -> Routing:
     if is_self(detail, settings):
         return Routing([], "event caused by the remediator itself")
 
+    # CloudTrail names Block Public Access calls after the IAM actions, not the S3 API
+    # operations: DeletePublicAccessBlock is recorded as DeleteBucketPublicAccessBlock, and the
+    # account-level setting as PutAccountPublicAccessBlock, which has no route (out of scope).
+    # Checked against real CloudTrail records on 2026-12-10.
     if source == "s3.amazonaws.com" and name in (
         "PutBucketPolicy",
-        "DeletePublicAccessBlock",
-        "PutPublicAccessBlock",
+        "DeleteBucketPublicAccessBlock",
+        "PutBucketPublicAccessBlock",
     ):
         bucket = find(request, "bucketName")
         if not bucket:
-            return Routing([], f"{name} without a bucket name (account-level setting): out of scope")
+            return Routing([], f"{name} without a bucket name: out of scope")
         if name == "PutBucketPolicy":
             return Routing(
                 [Action("s3-public-policy", "s3-bucket", bucket, region, "s3_remove_public_policy")]

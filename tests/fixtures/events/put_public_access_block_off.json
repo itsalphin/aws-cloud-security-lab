@@ -18,7 +18,7 @@
     },
     "eventTime": "2026-12-10T10:00:00Z",
     "eventSource": "s3.amazonaws.com",
-    "eventName": "PutPublicAccessBlock",
+    "eventName": "PutBucketPublicAccessBlock",
     "awsRegion": "us-east-1",
     "sourceIPAddress": "198.51.100.7",
     "userAgent": "Boto3/1.35.0 md/Botocore#1.35.0 cloudlab-simulate-attacks",
@@ -31,7 +31,8 @@
         "IgnorePublicAcls": false,
         "BlockPublicPolicy": false,
         "RestrictPublicBuckets": false
-      }
+      },
+      "Host": "cloudlab-demo-123456789012.s3.amazonaws.com"
     },
     "responseElements": null,
     "eventID": "00000000-0000-4000-8000-619653430336",
